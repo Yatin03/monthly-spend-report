@@ -9,6 +9,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 _WS = re.compile(r"\s+")
+_LONG_NUMBER = re.compile(r"(?<!\d)(?:\d[ -]?){8,}\d(?!\d)")
 
 
 class AccountKind(StrEnum):
@@ -28,6 +29,7 @@ class Txn:
     id: int | None = None
     category: str = "Uncategorised"
     transfer_group: str | None = None
+    note: str = ""
 
     @property
     def dedupe_key(self) -> tuple[date, Decimal, str]:
@@ -70,6 +72,13 @@ class ParsedStatement:
     closing: Decimal | None = None
     mapping: dict[str, str] = field(default_factory=dict)  # column roles used, for review
     signature: str = ""  # header fingerprint, keys the remembered mapping
+    headers: list[str] = field(default_factory=list)
+    skipped_rows: int = 0  # non-blank lines without a date, such as totals and footers
+
+
+def mask_long_numbers(text: str) -> str:
+    """Keep only the last 4 digits of anything long enough to be an account, card or phone."""
+    return _LONG_NUMBER.sub(lambda m: "••" + re.sub(r"\D", "", m.group())[-4:], text)
 
 
 def normalise_description(text: str) -> str:

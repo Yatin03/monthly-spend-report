@@ -48,8 +48,8 @@ CREATE TABLE IF NOT EXISTS statements (
     file_hash TEXT NOT NULL,
     expected TEXT,
     stated TEXT,
-    gap TEXT,
-    verified INTEGER NOT NULL DEFAULT 0,
+    total_due TEXT,
+    due_date TEXT,
     reason TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (file_hash)
@@ -67,6 +67,12 @@ CREATE TABLE IF NOT EXISTS transactions (
     note TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS txn_account_date ON transactions(account_id, txn_date);
+CREATE TABLE IF NOT EXISTS splits (
+    id INTEGER PRIMARY KEY,
+    transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    category TEXT NOT NULL,
+    amount TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS column_mappings (
     signature TEXT PRIMARY KEY,
     mapping TEXT NOT NULL
@@ -74,14 +80,15 @@ CREATE TABLE IF NOT EXISTS column_mappings (
 CREATE TABLE IF NOT EXISTS category_rules (
     id INTEGER PRIMARY KEY,
     pattern TEXT NOT NULL,
-    category TEXT NOT NULL,
-    priority INTEGER NOT NULL DEFAULT 0
+    category TEXT NOT NULL
 );
 """
 
 
 def open_db(path: str | Path, key: str) -> sqlcipher3.Connection:
-    conn = sqlcipher3.connect(str(path))
+    # One event loop uses this connection and never runs two queries at once, so sharing it
+    # across the server's threads is safe. The API handlers are async for this reason.
+    conn = sqlcipher3.connect(str(path), check_same_thread=False)
     escaped = key.replace("'", "''")  # PRAGMA cannot take bound parameters
     conn.execute(f"PRAGMA key = '{escaped}'")
     try:

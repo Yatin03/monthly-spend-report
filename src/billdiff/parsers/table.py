@@ -8,18 +8,24 @@ is a plain dict so the review screen can change it and the store can remember it
 from __future__ import annotations
 
 import hashlib
+import io
 import re
+import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from openpyxl import load_workbook
+
 from billdiff.core.dates import DateError, parse_date
 from billdiff.core.money import MoneyError, parse_amount
-from billdiff.core.types import Period, Txn
+from billdiff.core.types import Period, Txn, mask_long_numbers
 
-ROLES = ("date", "description", "debit", "credit", "amount", "drcr", "balance")
-REQUIRED_ONE_OF = (("amount", "debit", "credit"),)
+ROLES = ("date", "description", "debit", "credit", "amount", "drcr", "balance", "currency")
+POSITIVE = "positive_means"  # "out" or "in": how to read a plain amount with no Dr/Cr
+MAX_UNZIPPED = 200 * 1024 * 1024
+ZERO = Decimal("0.00")
 
 _KEYWORDS: dict[str, tuple[str, ...]] = {
     "date": (
@@ -45,6 +51,7 @@ _KEYWORDS: dict[str, tuple[str, ...]] = {
     "credit": ("deposit amt", "deposit", "credit amount", "cr amount", "credit", "cr"),
     "amount": ("amount (inr)", "amount", "txn amount", "transaction amount"),
     "drcr": ("dr/cr", "cr/dr", "d/c", "type"),
+    "currency": ("currency", "ccy"),
     "balance": ("closing balance", "running balance", "balance"),
 }
 
@@ -61,6 +68,8 @@ class TableResult:
     closing: Decimal | None
     mapping: dict[str, str]
     signature: str
+    headers: list[str]
+    skipped_rows: int
 
 
 def _norm(header: str) -> str:
@@ -131,76 +140,110 @@ def _cell(row: list[str], headers: list[str], name: str | None) -> str:
     return row[idx].strip() if idx < len(row) else ""
 
 
-def _to_date(value: str) -> date:
-    return parse_date(value)
-
-
 def _amount_or_none(text: str) -> Decimal | None:
     return parse_amount(text) if text else None
 
 
 def parse_table(
-    rows: list[list[str]], account: str, mapping: dict[str, str] | None = None
+    rows: list[list[str]],
+    account: str,
+    mapping: dict[str, str] | None = None,
+    *,
+    is_card: bool = False,
 ) -> TableResult:
     """Read rows into transactions. Raises TableError with the row number when a row is damaged."""
     if not rows:
         raise TableError("file is empty")
     if mapping:
-        head_index = _row_with_headers(rows, set(mapping.values()))
+        head_index = _row_with_headers(rows, {v for k, v in mapping.items() if k in ROLES})
     else:
         head_index = find_header_row(rows)
     headers = rows[head_index]
-    mapping = mapping or auto_mapping(headers)
+    mapping = dict(mapping or auto_mapping(headers))
     missing = [r for r in ("date", "description") if r not in mapping]
     if missing or not any(r in mapping for r in ("amount", "debit", "credit")):
         raise TableError(f"cannot map columns; missing {missing or ['amount/debit/credit']}")
-    for name in mapping.values():
-        if name not in headers:
-            raise TableError(f"mapped column {name!r} is not in the file")
+    body = rows[head_index + 1 :]
+    if is_card and "amount" in mapping and "drcr" not in mapping and POSITIVE not in mapping:
+        mapping[POSITIVE] = _positive_means(body, headers, mapping)
 
     txns: list[Txn] = []
-    balances: list[tuple[Decimal, Decimal | None]] = []
-    for offset, row in enumerate(rows[head_index + 1 :], start=head_index + 2):
+    balances: list[Decimal | None] = []
+    skipped = 0
+    for number, row in enumerate(body, start=head_index + 2):
         if not any(c.strip() for c in row):
             continue
         raw_date = _cell(row, headers, mapping.get("date"))
-        if not raw_date:
-            continue  # totals or footer lines
+        if not any(ch.isdigit() for ch in raw_date):
+            skipped += 1  # totals, separators and footers; reconciliation catches a real loss
+            continue
         try:
-            txn_date = _to_date(raw_date)
-            desc = _cell(row, headers, mapping.get("description"))
+            txn_date = parse_date(raw_date)
             amount = _row_amount(row, headers, mapping)
             balance = _amount_or_none(_cell(row, headers, mapping.get("balance")))
-        except (DateError, MoneyError, ValueError) as exc:
-            raise TableError(f"damaged row {offset}: {exc}") from exc
+        except (DateError, MoneyError) as exc:
+            raise TableError(f"damaged row {number}: {exc}") from exc
         if amount is None:
-            continue  # a dated line with no amount, such as a balance brought forward
-        txns.append(Txn(txn_date, desc, amount, account=account))
-        balances.append((amount, balance))
+            skipped += 1  # a dated line with no amount, such as a balance brought forward
+            continue
+        text = mask_long_numbers(_cell(row, headers, mapping.get("description")))
+        currency = _currency(row, headers, mapping)
+        txns.append(Txn(txn_date, text, amount, account=account, currency=currency))
+        balances.append(balance)
 
     if not txns:
         raise TableError("no transactions found")
 
-    if txns[0].txn_date > txns[-1].txn_date:  # newest first: reverse for balance maths
+    amounts = [t.amount for t in txns]
+    newest_first = txns[0].txn_date > txns[-1].txn_date
+    if txns[0].txn_date == txns[-1].txn_date and not _chains(amounts, balances):
+        newest_first = _chains(amounts[::-1], balances[::-1])
+    if newest_first:
         txns.reverse()
         balances.reverse()
 
-    opening = closing = None
-    if balances[0][1] is not None and balances[-1][1] is not None:
-        opening = balances[0][1] - balances[0][0]  # type: ignore[operator]
-        closing = balances[-1][1]
-
+    first, closing = balances[0], balances[-1]
+    opening = None if first is None or closing is None else first - txns[0].amount
     period = Period(min(t.txn_date for t in txns), max(t.txn_date for t in txns))
-    return TableResult(txns, period, opening, closing, mapping, header_signature(headers))
+    return TableResult(
+        txns=txns,
+        period=period,
+        opening=opening,
+        closing=None if opening is None else closing,
+        mapping=mapping,
+        signature=header_signature(headers),
+        headers=[h for h in headers if h.strip()],
+        skipped_rows=skipped,
+    )
+
+
+def _chains(amounts: list[Decimal], balances: list[Decimal | None]) -> bool:
+    """True when each printed balance follows from the one before it."""
+    pairs = zip(balances, balances[1:], amounts[1:], strict=False)
+    return all(a is not None and b is not None and a + amt == b for a, b, amt in pairs)
+
+
+def _positive_means(body: list[list[str]], headers: list[str], mapping: dict[str, str]) -> str:
+    """Card exports differ: most lines are purchases, so the commoner plain sign means money out."""
+    cells = [_cell(r, headers, mapping["amount"]) for r in body]
+    plain = [c for c in cells if c and not c.lower().endswith(("cr", "dr"))]
+    negatives = sum(1 for c in plain if c.startswith(("-", "\u2212", "(")))
+    return "out" if len(plain) - negatives > negatives else "in"
+
+
+def _currency(row: list[str], headers: list[str], mapping: dict[str, str]) -> str:
+    """The row's currency, unless the amount column is already printed in INR."""
+    code = _cell(row, headers, mapping.get("currency")).upper()
+    if not code or "INR" in mapping.get("amount", "").upper():
+        return "INR"
+    return "INR" if code in {"INR", "RS", "RS.", "\u20b9"} else code[:3]
 
 
 def _row_amount(row: list[str], headers: list[str], mapping: dict[str, str]) -> Decimal | None:
     debit = _amount_or_none(_cell(row, headers, mapping.get("debit")))
     credit = _amount_or_none(_cell(row, headers, mapping.get("credit")))
     if debit is not None or credit is not None:
-        if debit is None and credit is None:
-            return None
-        return (credit or Decimal("0")) - abs(debit or Decimal("0"))
+        return abs(credit or ZERO) - abs(debit or ZERO)
     raw = _cell(row, headers, mapping.get("amount"))
     if not raw:
         return None
@@ -210,21 +253,27 @@ def _row_amount(row: list[str], headers: list[str], mapping: dict[str, str]) -> 
         return -abs(value)
     if indicator.startswith("C"):
         return abs(value)
-    return value
+    has_suffix = raw.lower().endswith(("cr", "dr"))
+    return -value if mapping.get(POSITIVE) == "out" and not has_suffix else value
 
 
-def excel_rows(data: bytes) -> list[list[str]]:
-    """Read the first sheet of an .xlsx file into strings. Dates and numbers keep their value."""
-    import io
-
-    from openpyxl import load_workbook
-
-    workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    sheet = workbook.worksheets[0]
-    rows: list[list[str]] = []
-    for raw in sheet.iter_rows(values_only=True):
-        rows.append([_excel_text(v) for v in raw])
-    return rows
+def excel_rows(data: bytes, max_rows: int = 100_000) -> list[list[str]]:
+    """Read the first sheet of an .xlsx file into strings. Refuses damaged files and zip bombs."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            if sum(f.file_size for f in archive.infolist()) > MAX_UNZIPPED:
+                raise TableError("the Excel file is too large once unpacked")
+        workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        rows: list[list[str]] = []
+        for raw in workbook.worksheets[0].iter_rows(values_only=True):
+            if len(rows) >= max_rows:
+                raise TableError(f"more than {max_rows} rows")
+            rows.append([_excel_text(v) for v in raw])
+        return rows
+    except TableError:
+        raise
+    except Exception as exc:  # openpyxl raises many types on damaged input
+        raise TableError("the Excel file is damaged or password-protected") from exc
 
 
 def _excel_text(value: Any) -> str:

@@ -62,7 +62,7 @@ def format_inr(amount: Decimal, *, symbol: bool = True) -> str:
     whole, frac = f"{abs(quantized):.2f}".split(".")
     if len(whole) > 3:
         head, tail = whole[:-3], whole[-3:]
-        groups = []
+        groups: list[str] = []
         while len(head) > 2:
             groups.insert(0, head[-2:])
             head = head[:-2]

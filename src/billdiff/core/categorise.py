@@ -9,6 +9,12 @@ from billdiff.core.types import normalise_description
 
 UNCATEGORISED = "Uncategorised"
 PEOPLE = "Payments to people"
+RAILS = {"UPI", "NEFT", "IMPS", "RTGS", "POS", "DR", "CR", "P2A", "P2M", "ECOM"}
+BUSINESS_WORDS = set(
+    "STORE STORES MART SHOP TRADERS TRADING ENTERPRISES SERVICES SOLUTIONS LTD LIMITED PVT LLP "
+    "INDIA FOODS KITCHEN HOTEL MEDICAL MEDICALS ELECTRONICS FASHION SUPERMARKET BAKERY SALON "
+    "GYM SCHOOL CLINIC HOSPITAL TECH ONLINE PAY BILL".split()
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,18 +75,35 @@ def _whole_word(pattern: str, text: str) -> bool:
 
 
 def categorise(description: str, rules: tuple[Rule, ...] = DEFAULT_RULES) -> str:
-    text = normalise_description(description)
+    text, merchant = normalise_description(description), merchant_of(description)
     for rule in rules:
-        if _whole_word(rule.pattern, text):
+        if _whole_word(rule.pattern, text) or rule.pattern == merchant:
             return rule.category
-    if "UPI" in text:
+    if looks_like_person(text):
         return PEOPLE
     return UNCATEGORISED
 
 
-def merchant_of(description: str) -> str:
-    """Rough merchant name: first two words without reference numbers."""
-    words = [
-        w for w in normalise_description(description).split() if not any(c.isdigit() for c in w)
+def looks_like_person(text: str) -> bool:
+    """A UPI payment to one to three plain words with no business word in them.
+
+    Anything else stays Uncategorised: an unclear payee is never guessed.
+    """
+    if not _whole_word("UPI", text):
+        return False
+    words = _name_words(text)
+    return 1 <= len(words) <= 3 and not BUSINESS_WORDS & set(words)
+
+
+def _name_words(description: str) -> list[str]:
+    parts = re.split(r"[\s/*|:_-]+", normalise_description(description))
+    return [
+        w
+        for w in parts
+        if w and w not in RAILS and "@" not in w and not re.search(r"[\d\u2022]", w)
     ]
-    return " ".join(words[:2]) or UNCATEGORISED
+
+
+def merchant_of(description: str) -> str:
+    """Rough merchant name: first two words, without payment rails or reference numbers."""
+    return " ".join(_name_words(description)[:2]) or "UNKNOWN"

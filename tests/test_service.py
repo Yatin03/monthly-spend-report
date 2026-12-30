@@ -1,183 +1,145 @@
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from conftest import Import
 
 from billdiff import service
-from billdiff.core.types import AccountKind
-from billdiff.store.db import open_db
+from billdiff.core.categorise import PEOPLE
+from billdiff.core.types import Period
+from billdiff.store.db import WrongKeyError, open_db
 from billdiff.store.repo import Repo
 
-FIX = Path(__file__).parent / "fixtures"
 D = Decimal
+FIX = Path(__file__).parent / "fixtures"
+HEAD = "Date,Narration,Withdrawal,Deposit,Balance\n"
+CARD = "Date,Description,Amount,Dr/Cr\n"
+NOV = Period(date(2026, 11, 1), date(2026, 11, 30))
+SHOPS = (
+    "Date,Narration,Amount\n04/11/2026,XYZ TRADING 1,-100.00\n05/11/2026,XYZ TRADING 2,-200.00\n"
+)
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Repo:
-    return Repo(open_db(tmp_path / "t.db", "test-key-not-secret"))
-
-
-def bank_bytes() -> bytes:
-    return (FIX / "demo_bank_a.csv").read_bytes()
-
-
-def card_bytes() -> bytes:
-    return (FIX / "demo_card_a.csv").read_bytes()
-
-
-def do_import(repo: Repo, name: str, data: bytes, label: str, kind: AccountKind, last4: str):  # type: ignore[no-untyped-def]
-    review = service.review_import(
-        repo, filename=name, data=data, account_label=label, account_kind=kind, last4=last4
-    )
-    service.save_review(repo, review)
-    return review
-
-
-def test_bank_import_is_verified_and_stored_encrypted(repo: Repo) -> None:
-    review = do_import(repo, "bank.csv", bank_bytes(), "Demo Bank A", AccountKind.BANK, "1234")
-    assert review.reconciliation.verified
+def test_nothing_is_saved_until_the_review_is_accepted(repo: Repo, review: Import) -> None:
+    r = review((FIX / "demo_bank_a.csv").read_text())
+    assert r.reconciliation.verified and repo.ledger() == [] and repo.accounts() == []
+    service.save_review(repo, r)
     assert len(repo.ledger()) == 4
 
 
-def test_card_payment_is_linked_as_transfer_across_accounts(repo: Repo) -> None:
-    do_import(repo, "bank.csv", bank_bytes(), "Demo Bank A", AccountKind.BANK, "1234")
-    card_payment = (
-        b"Transaction Date,Description,Amount,Dr/Cr\n"
-        b"05-11-2026,PAYMENT RECEIVED - THANK YOU,21450.00,Cr\n"
-    )
-    review = service.review_import(
-        repo,
-        filename="card.csv",
-        data=card_payment,
-        account_label="Demo Card",
-        account_kind=AccountKind.CARD,
-        last4="9876",
-    )
-    assert len(review.transfer_pairs) == 1
-    service.save_review(repo, review)
-    groups = [
-        t.transfer_group for t in repo.ledger() if t.amount in (D("-21450.00"), D("21450.00"))
+@pytest.mark.parametrize("card_first", [True, False])
+def test_card_payment_links_in_either_import_order(
+    repo: Repo, review: Import, card_first: bool
+) -> None:
+    files = [
+        ((FIX / "demo_bank_a.csv").read_text(), "bank", "1234"),
+        (CARD + "05/11/2026,PAYMENT RECEIVED,21450.00,Cr\n", "card", "9876"),
     ]
-    assert len(groups) == 2 and groups[0] is not None and groups[0] == groups[1]
+    for text, kind, last4 in reversed(files) if card_first else files:
+        service.save_review(repo, review(text, kind, last4))
+    linked = [t for t in repo.ledger() if t.transfer_group]
+    assert sorted(t.amount for t in linked) == [D("-21450.00"), D("21450.00")]
+    assert service.month_summary(repo, 2026, 11).spending == D("649.00") + D("2000.00")
 
 
-def test_reimporting_same_file_is_refused(repo: Repo) -> None:
-    do_import(repo, "bank.csv", bank_bytes(), "Demo Bank A", AccountKind.BANK, "1234")
-    again = service.review_import(
-        repo,
-        filename="bank.csv",
-        data=bank_bytes(),
-        account_label="Demo Bank A",
-        account_kind=AccountKind.BANK,
-        last4="1234",
-    )
-    assert again.already_imported
-    assert service.save_review(repo, again) is None
-    assert len(repo.ledger()) == 4
+def test_overlapping_files_reviewed_together_do_not_duplicate(repo: Repo, review: Import) -> None:
+    a = review(HEAD + "02/11/2026,COFFEE,450,,9550\n03/11/2026,FLIPKART,1200,,8350\n")
+    b = review(HEAD + "03/11/2026,FLIPKART,1200,,8350\n04/11/2026,NETFLIX,649,,7701\n")
+    service.save_review(repo, a)
+    service.save_review(repo, b)
+    assert [t.description for t in repo.ledger()] == ["COFFEE", "FLIPKART", "NETFLIX"]
 
 
-def test_overlapping_statement_adds_only_new_rows(repo: Repo) -> None:
-    first = (
-        b"Date,Narration,Withdrawal Amt.,Deposit Amt.,Closing Balance\n"
-        b"02/11/2026,COFFEE HOUSE,450.00,,9550.00\n"
-        b"03/11/2026,FLIPKART,1200.00,,8350.00\n"
-        b"04/11/2026,NETFLIX,649.00,,7701.00\n"
-    )
-    second = (
-        b"Date,Narration,Withdrawal Amt.,Deposit Amt.,Closing Balance\n"
-        b"03/11/2026,FLIPKART,1200.00,,8350.00\n"
-        b"04/11/2026,NETFLIX,649.00,,7701.00\n"
-        b"05/11/2026,ZOMATO,300.00,,7401.00\n"
-    )
-    do_import(repo, "a.csv", first, "Demo Bank A", AccountKind.BANK, "1234")
-    review = service.review_import(
-        repo,
-        filename="b.csv",
-        data=second,
-        account_label="Demo Bank A",
-        account_kind=AccountKind.BANK,
-        last4="1234",
-    )
-    assert review.duplicate_rows == 2
-    assert [t.description for t in review.new_rows] == ["ZOMATO"]
+def test_same_file_twice_in_one_batch_is_saved_once(repo: Repo, review: Import) -> None:
+    text = HEAD + "02/11/2026,COFFEE,450,,9550\n02/11/2026,COFFEE,450,,9100\n"
+    first, second = review(text), review(text)
+    assert service.save_review(repo, first) is not None
+    assert service.save_review(repo, second) is None
+    assert len(repo.ledger()) == 2  # two identical genuine coffees survive
 
 
-def test_identical_purchases_in_one_statement_both_survive(repo: Repo) -> None:
-    data = (
-        b"Date,Narration,Withdrawal Amt.,Deposit Amt.,Closing Balance\n"
-        b"12/11/2026,BLUE TOKAI COFFEE,450.00,,9100.00\n"
-        b"12/11/2026,BLUE TOKAI COFFEE,450.00,,8650.00\n"
-    )
-    do_import(repo, "a.csv", data, "Demo Bank A", AccountKind.BANK, "1234")
-    assert len(repo.ledger()) == 2
+def test_failed_save_leaves_nothing_behind(
+    repo: Repo, review: Import, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r = review(SHOPS)
+    monkeypatch.setattr(repo, "save_mapping", lambda *_: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        service.save_review(repo, r)
+    assert repo.ledger() == [] and repo.statements() == [] and repo.accounts() == []
 
 
-def test_partial_month_refuses_waterfall_and_names_missing_account(repo: Repo) -> None:
-    do_import(repo, "bank.csv", bank_bytes(), "Demo Bank A", AccountKind.BANK, "1234")
-    do_import(repo, "card.csv", card_bytes(), "Demo Card", AccountKind.CARD, "9876")
-    cov = service.coverage(repo, 2026, 11)
-    assert not cov.complete
-    assert set(cov.missing_accounts) == {"Demo Bank A", "Demo Card"}  # neither covers all of Nov
+def test_partial_month_is_not_compared(repo: Repo, review: Import) -> None:
+    service.save_review(repo, review(SHOPS))
+    assert service.coverage(repo, 2026, 11).missing_accounts == ("Demo ••1234",)
     assert service.changes(repo, (2026, 10), (2026, 11)) is None
 
 
-def test_column_mapping_is_remembered_for_next_time(repo: Repo) -> None:
-    unknown = b"When,What,Money\n04/11/2026,SHOP,-150.00\n"
-    mapping = {"date": "When", "description": "What", "amount": "Money"}
-    review = service.review_import(
-        repo,
-        filename="x.csv",
-        data=unknown,
-        account_label="X",
-        account_kind=AccountKind.CARD,
-        last4="5555",
-        mapping=mapping,
-    )
-    service.save_review(repo, review)
-    assert repo.get_mapping(review.parsed.signature) == mapping
+def test_stated_period_completes_a_month(repo: Repo, review: Import) -> None:
+    service.save_review(repo, review(SHOPS, period=NOV))
+    assert service.coverage(repo, 2026, 11).complete
 
 
-def test_user_rule_applies_to_new_rows(repo: Repo) -> None:
-    repo.add_rule("SHOP", "Shopping")
-    review = service.review_import(
-        repo,
-        filename="x.csv",
-        data=b"Date,Narration,Amount\n04/11/2026,SHOP 9,-150.00\n",
-        account_label="X",
-        account_kind=AccountKind.CARD,
-        last4="5555",
+def test_card_totals_reconcile_and_show_the_gap_and_due(repo: Repo, review: Import) -> None:
+    text = CARD + (
+        "02/11/2026,SHOP,8450.75,Dr\n03/11/2026,INTEREST CHARGED,236.00,Dr\n"
+        "05/11/2026,PAYMENT RECEIVED,12000.00,Cr\n06/11/2026,SHOP REFUND,500.00,Cr\n"
     )
-    service.save_review(repo, review)
-    assert repo.ledger()[0].category == "Shopping"
+    due = date(2026, 12, 20)
+    good = review(text, "card", totals=service.CardTotals(D("12000"), D("8186.75"), due))
+    bad = review(text, "card", totals=service.CardTotals(D("12000"), D("8236.75"), due))
+    assert good.reconciliation.verified
+    assert not bad.reconciliation.verified and bad.reconciliation.gap == D("50.00")
+    service.save_review(repo, bad)
+    [card] = service.card_dues(repo)
+    assert (card.remaining, card.due_date, card.gap) == (D("8236.75"), due, D("50.00"))
 
 
-def test_recategorise_with_similar_rows(repo: Repo) -> None:
-    data = (
-        b"Date,Narration,Amount\n"
-        b"04/11/2026,XYZ TRADING 1,-100.00\n"
-        b"05/11/2026,XYZ TRADING 2,-200.00\n"
-    )
-    review = service.review_import(
-        repo,
-        filename="x.csv",
-        data=data,
-        account_label="X",
-        account_kind=AccountKind.CARD,
-        last4="5555",
-    )
-    service.save_review(repo, review)
-    first = repo.ledger()[0]
-    assert first.id is not None
-    assert service.similar_count(repo, first.id, "Shopping") == 1
-    service.apply_category(repo, first.id, "Shopping", pattern="XYZ TRADING", similar=True)
+def test_remembered_mapping_is_used_for_headers_nothing_recognises(
+    repo: Repo, review: Import
+) -> None:
+    text = "When,What,Money\n04/11/2026,SHOP,-150.00\n"
+    columns = {"date": "When", "description": "What", "amount": "Money"}
+    service.save_review(repo, review(text, mapping=columns))
+    again = review("When,What,Money\n09/12/2026,SHOP,-70.00\n")
+    assert [t.amount for t in again.new_rows] == [D("-70.00")]
+
+
+def test_correcting_similar_rows_also_teaches_future_imports(repo: Repo, review: Import) -> None:
+    service.save_review(repo, review(SHOPS))
+    first = service.ledger_rows(repo)[0].id
+    assert len(service.similar_rows(repo, first, "Shopping")) == 1
+    assert service.set_category(repo, first, "Shopping", similar=True) == 2
+    service.save_review(repo, review("Date,Narration,Amount\n09/12/2026,XYZ TRADING 9,-5.00\n"))
     assert {t.category for t in repo.ledger()} == {"Shopping"}
 
 
-def test_wrong_key_cannot_read_the_ledger(tmp_path: Path) -> None:
+def test_split_moves_spending_and_must_add_up(repo: Repo, review: Import) -> None:
+    service.save_review(repo, review(SHOPS))
+    first = service.ledger_rows(repo)[0].id
+    with pytest.raises(ValueError, match="exactly 100.00"):
+        service.split(repo, first, [("Gifts", D("60.00")), ("Dining", D("39.99"))])
+    service.split(repo, first, [("Gifts", D("60.00")), (PEOPLE, D("40.00"))])
+    s = service.month_summary(repo, 2026, 11)
+    assert (s.spending, s.people) == (D("260.00"), D("40.00"))
+
+
+def test_delete_all_empties_everything(repo: Repo, review: Import) -> None:
+    service.save_review(repo, review(SHOPS))
+    service.split(repo, service.ledger_rows(repo)[0].id, [("A", D("50.00")), ("B", D("50.00"))])
+    repo.delete_all()
+    assert (repo.ledger(), repo.accounts(), repo.statements(), repo.splits()) == ([], [], [], {})
+
+
+def test_database_is_encrypted_and_needs_its_key(tmp_path: Path) -> None:
     path = tmp_path / "t.db"
     repo = Repo(open_db(path, "right"))
-    repo.ensure_account("A", AccountKind.BANK, "1111")
-    with pytest.raises(Exception, match="does not match"):
+    with repo.atomic():
+        repo.ensure_account("PLAINTEXTNAME", service.AccountKind.BANK, "1111")
+    repo.conn.close()
+    raw = path.read_bytes()
+    assert b"PLAINTEXTNAME" not in raw and not raw.startswith(b"SQLite format 3")
+    with pytest.raises(WrongKeyError):
         open_db(path, "wrong")

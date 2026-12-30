@@ -6,6 +6,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from billdiff.core.categorise import PEOPLE, UNCATEGORISED, categorise, merchant_of
+from billdiff.core.checks import Charge, possible_duplicates
 from billdiff.core.classify import Kind, classify, spending_amount
 from billdiff.core.compare import SpendRow, what_changed
 from billdiff.core.coverage import coverage_for_month
@@ -252,3 +253,64 @@ def test_partial_month_is_flagged_with_missing_account() -> None:
     }
     cov = coverage_for_month(2026, 11, stmts)
     assert not cov.complete and cov.missing_accounts == ("card-9876",)
+
+
+def test_month_with_no_statements_is_never_complete() -> None:
+    cov = coverage_for_month(2026, 11, {})
+    assert not cov.complete
+
+
+# --- regressions found in review ----------------------------------------------------
+
+
+def test_shop_debit_never_pairs_with_an_equal_card_refund() -> None:
+    shop = t(4, "POS SWIGGY", "-500.00", acct="bank-1234")
+    refund = t(5, "AMAZON REFUND", "500.00")
+    neft = t(4, "NEFT LANDLORD", "-500.00", acct="bank-1234")
+    assert find_transfer_pairs([shop, refund], KINDS) == []
+    assert find_transfer_pairs([neft, refund], KINDS) == []
+
+
+def test_unmatched_card_payment_on_the_bank_side_is_not_spending() -> None:
+    kind = classify(t(5, "NEFT-CARD PMT 9876", "-21450.00", acct="bank-1234"), BANK)
+    assert kind == Kind.CARD_PAYMENT_UNMATCHED
+    assert spending_amount(kind, D("-21450.00")) == 0
+
+
+def test_emi_conversion_credit_cancels_the_purchase_so_only_instalments_count() -> None:
+    rows = [
+        t(1, "AMAZON PHONE", "-12000.00"),
+        t(2, "EMI CONVERSION AMAZON", "12000.00"),
+        t(3, "EMI 1/6 AMAZON", "-2040.00"),
+    ]
+    assert sum(spending_amount(classify(r, CARD), r.amount) for r in rows) == D("2040.00")
+
+
+def test_card_cycles_together_cover_a_month() -> None:
+    cycles = [
+        Period(date(2026, 10, 15), date(2026, 11, 14)),
+        Period(date(2026, 11, 15), date(2026, 12, 14)),
+    ]
+    assert coverage_for_month(2026, 11, {"card": cycles}).complete
+    gap = [cycles[0], Period(date(2026, 11, 17), date(2026, 12, 14))]
+    assert not coverage_for_month(2026, 11, {"card": gap}).complete
+
+
+def test_people_are_told_apart_and_unclear_payees_are_not_guessed() -> None:
+    assert merchant_of("UPI/RAHUL/99887") == "RAHUL"
+    assert merchant_of("UPI/PRIYA/99887") == "PRIYA"
+    assert categorise("UPI/LANTERN TRADERS/123") == UNCATEGORISED
+    assert categorise("IMPS FROM CURRENT") == UNCATEGORISED  # RENT is not in CURRENT
+
+
+def test_foreign_currency_stays_out_of_inr_totals() -> None:
+    usd = Txn(date(2026, 11, 1), "HOTEL", D("-90.00"), account="card-9876", currency="USD")
+    assert classify(usd, CARD) == Kind.FOREIGN
+    assert spending_amount(Kind.FOREIGN, usd.amount) == 0
+
+
+def test_same_day_repeat_is_flagged_and_a_far_one_is_not() -> None:
+    def c(i: int, day: int, amount: str) -> Charge:
+        return Charge(i, date(2026, 11, day), "UBER", D(amount))
+
+    assert possible_duplicates([c(1, 3, "300"), c(2, 3, "300"), c(3, 9, "300")]) == {1, 2}

@@ -122,3 +122,52 @@ def test_empty_file_is_damaged_not_crashing() -> None:
         parse_file(
             "e.csv", b"", account_key="a", account_label="X", kind=AccountKind.BANK, last4="0000"
         )
+
+
+def parse(text: str, kind: AccountKind = AccountKind.CARD, name: str = "a.csv"):  # type: ignore[no-untyped-def]
+    return parse_file(
+        name, text.encode(), account_key="a", account_label="X", kind=kind, last4="0000"
+    )
+
+
+def test_card_export_with_plain_positive_purchases() -> None:
+    st = parse(
+        "Date,Description,Amount\n01/11/2026,SHOP,450.00\n02/11/2026,CAFE,90.00\n"
+        "03/11/2026,PAYMENT RECEIVED,500.00 Cr\n"
+    )
+    assert [t.amount for t in st.txns] == [D("-450.00"), D("-90.00"), D("500.00")]
+
+
+def test_preamble_and_footer_lines_do_not_break_a_file() -> None:
+    st = parse(
+        "Name,R Demo\nDate,Narration,Withdrawal,Deposit,Balance\n*****,,,,\n"
+        "01/11/2026,SHOP,50.00,,950.00\nStatement summary,,,,\n",
+        AccountKind.BANK,
+    )
+    assert len(st.txns) == 1 and st.skipped_rows == 2 and st.opening == D("1000.00")
+
+
+def test_newest_first_rows_on_one_day_still_reconcile() -> None:
+    st = parse(
+        "Date,Narration,Withdrawal,Deposit,Balance\n"
+        "01/11/2026,B,30.00,,920.00\n01/11/2026,A,50.00,,950.00\n",
+        AccountKind.BANK,
+    )
+    assert reconcile_bank(st.opening, st.closing, [t.amount for t in st.txns]).verified
+    assert st.opening == D("1000.00")
+
+
+def test_long_numbers_keep_only_their_last_four_digits() -> None:
+    st = parse("Date,Description,Amount\n01/11/2026,TO 4111 1111 1111 1234 / 9876543210,-5.00\n")
+    assert st.txns[0].description == "TO ••1234 / ••3210"
+
+
+def test_currency_column_is_ignored_when_the_inr_amount_is_printed() -> None:
+    foreign = parse("Date,Description,Amount,Currency\n01/11/2026,HOTEL,-90.00,USD\n")
+    printed = parse("Date,Description,Amount (INR),Currency\n01/11/2026,HOTEL,-7500.00,USD\n")
+    assert foreign.txns[0].currency == "USD" and printed.txns[0].currency == "INR"
+
+
+def test_damaged_excel_is_an_error_not_a_crash() -> None:
+    with pytest.raises(TableError, match="damaged"):
+        parse("not a zip", name="a.xlsx")

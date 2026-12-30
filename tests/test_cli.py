@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import csv
+import io
+import re
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from billdiff import cli
+from billdiff.anonymise import anonymise_file
+from billdiff.parsers import parse_file
+from billdiff.store.repo import Repo
+
+run = CliRunner()
+STATEMENT = """Account holder,Rahul Fictional,,,
+Address,"14 Lantern Street, Nowhere 560001",,,
+Account,50100123456789,,,
+Date,Narration,Withdrawal,Deposit,Balance
+01/11/2026,NEFT-ZANZIBAR LABS-UTR88123,,"1,23,456.78","1,33,456.78"
+02-Nov-26,UPI/PRIYANKA/9876543210@okbank,450.00,,"1,33,006.78"
+"""
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_anonymise_leaks_nothing_and_keeps_the_layout(seed: int) -> None:
+    fake = anonymise_file("s.csv", STATEMENT.encode(), seed=seed)
+    before = list(csv.reader(io.StringIO(STATEMENT)))
+    after = list(csv.reader(io.StringIO(fake)))
+    assert [len(r) for r in after] == [len(r) for r in before] and after[3] == before[3]
+    outside_header = "\n".join(",".join(r) for n, r in enumerate(after) if n != 3).upper()
+    for word in ("RAHUL", "FICTIONAL", "LANTERN", "STREET", "NOWHERE", "ZANZIBAR", "PRIYANKA"):
+        assert word not in outside_header
+    for number in ("560001", "50100123456789", "88123", "9876543210", "123456", "33,456.78"):
+        assert number not in outside_header
+    assert re.search(r"\d,\d\d,\d\d\d\.\d\d", after[4][3])  # Indian grouping is layout
+
+
+def test_anonymised_file_still_parses() -> None:
+    fake = anonymise_file("s.csv", STATEMENT.encode(), seed=3)
+    parsed = parse_file(
+        "s.csv",
+        fake.encode(),
+        account_key="a",
+        account_label="X",
+        kind=cli.AccountKind.BANK,
+        last4="0000",
+    )
+    assert len(parsed.txns) == 2
+
+
+def test_unrecognised_layout_is_fully_replaced() -> None:
+    fake = anonymise_file("s.csv", b"Rahul Fictional,Zanzibar\nPriyanka,Lantern\n", seed=1)
+    assert not re.search("rahul|fictional|zanzibar|priyanka|lantern", fake, re.I)
+
+
+def test_anonymise_command_shows_first_and_saves_only_on_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "rahul.csv"
+    source.write_text(STATEMENT)
+    out = run.invoke(cli.app, ["anonymise", str(source)], input="n\n")
+    assert "Withdrawal" in out.output and list(tmp_path.iterdir()) == [source]
+    run.invoke(cli.app, ["anonymise", str(source)], input="y\n")
+    assert (tmp_path / "statement.anonymised.csv").exists()
+
+
+def test_import_command_reviews_then_saves(
+    repo: Repo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "open_ledger", lambda: repo)
+    source = tmp_path / "s.csv"
+    source.write_text(STATEMENT)
+    answers = "Demo Bank\nbank\n1234\n2026-11-01:2026-11-30\n"
+    out = run.invoke(cli.app, ["import", str(source)], input=answers + "n\n")
+    assert out.exit_code == 0 and "Verified" in out.output and repo.ledger() == []
+    run.invoke(cli.app, ["import", str(source)], input=answers + "y\n")
+    assert len(repo.ledger()) == 2

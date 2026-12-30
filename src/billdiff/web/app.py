@@ -1,0 +1,500 @@
+"""JSON API and static UI. Thin: every rule lives in billdiff.service and billdiff.core.
+
+Handlers are async and never await while using the database, so one connection is enough.
+Money always travels as a string, never as a float.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from billdiff import service
+from billdiff.core.categorise import DEFAULT_RULES, PEOPLE, UNCATEGORISED
+from billdiff.core.classify import SPEND_KINDS, Kind, spending_amount
+from billdiff.core.money import MoneyError, parse_amount
+from billdiff.core.types import AccountKind, Period
+from billdiff.export import transactions_csv
+from billdiff.parsers import MAX_BYTES, UnsupportedFile, read_rows
+from billdiff.parsers.table import ROLES, TableError
+from billdiff.store.repo import Repo
+from billdiff.web.security import LocalOnlyMiddleware
+
+log = logging.getLogger("billdiff")  # counts only: never file names, descriptions or amounts
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+REVIEW_TTL_SECONDS = 30 * 60
+MAX_PENDING = 100
+DELETE_PHRASE = "DELETE ALL DATA"
+
+
+class CategoryBody(BaseModel):
+    category: str = Field(min_length=1, max_length=60)
+    similar: bool = False
+
+
+class NoteBody(BaseModel):
+    note: str = Field(max_length=500)
+
+
+class SplitPart(BaseModel):
+    category: str = Field(min_length=1, max_length=60)
+    amount: str
+
+
+class SplitBody(BaseModel):
+    parts: list[SplitPart] = Field(max_length=20)
+
+
+class CommitBody(BaseModel):
+    tokens: list[str]
+
+
+class DeleteBody(BaseModel):
+    confirm: str
+
+
+def create_app(
+    repo: Repo, *, port: int = 8765, static_dir: Path = STATIC_DIR, demo: bool = False
+) -> FastAPI:
+    app = FastAPI(title="BillDiff", docs_url=None, redoc_url=None, openapi_url=None)
+    pending: dict[str, tuple[float, service.ImportReview]] = {}
+
+    @app.exception_handler(service.NoSuchTransaction)
+    async def not_found(_: Request, __: Exception) -> JSONResponse:
+        return JSONResponse({"detail": "no such transaction"}, 404)
+
+    # --- reading ---------------------------------------------------------------------
+    @app.get("/api/meta")
+    async def meta() -> dict[str, Any]:
+        months = service.months(repo)
+        complete = [m for m in months if service.coverage(repo, *_month(m)).complete]
+        names = {r.category for r in DEFAULT_RULES} | {c for _, c in repo.user_rules()}
+        names |= {r.txn.category for r in service.ledger_rows(repo)} | {PEOPLE, UNCATEGORISED}
+        return {
+            "demo": demo,
+            "months": months,
+            "complete_months": complete,
+            "categories": sorted(names),
+            "accounts": [
+                {
+                    "name": service.account_name(a),
+                    "label": a.label,
+                    "kind": a.kind,
+                    "last4": a.last4,
+                }
+                for a in repo.accounts()
+            ],
+        }
+
+    @app.get("/api/overview")
+    async def overview(month: str) -> dict[str, Any]:
+        year, number = _month(month)
+        s = service.month_summary(repo, year, number)
+        cov = service.coverage(repo, year, number)
+        return {
+            "income": str(s.income),
+            "spending": str(s.spending),
+            "people": str(s.people),
+            "fees": str(s.fees),
+            "net": str(s.net),
+            "other_credits": str(s.other_credits),
+            "foreign": {code: str(v) for code, v in s.foreign.items()},
+            "complete": cov.complete,
+            "missing_accounts": cov.missing_accounts,
+            "dues": [
+                {
+                    "account": d.account,
+                    "total_due": str(d.total_due),
+                    "remaining": str(d.remaining),
+                    "due_date": d.due_date.isoformat() if d.due_date else None,
+                    "verified": d.verified,
+                    "gap": None if d.gap is None else str(d.gap),
+                }
+                for d in service.card_dues(repo)
+            ],
+        }
+
+    @app.get("/api/changes")
+    async def changes(month: str) -> dict[str, Any]:
+        cur = _month(month)
+        prev = (cur[0], cur[1] - 1) if cur[1] > 1 else (cur[0] - 1, 12)
+        previous = f"{prev[0]}-{prev[1]:02d}"
+        wf = service.changes(repo, prev, cur)
+        if wf is None:
+            missing = {
+                name: service.coverage(repo, *m).missing_accounts
+                for name, m in ((previous, prev), (month, cur))
+            }
+            return {"available": False, "previous": previous, "missing": missing}
+        return {
+            "available": True,
+            "previous": previous,
+            "from_total": str(wf.prev_total),
+            "to_total": str(wf.cur_total),
+            "difference": str(wf.difference),
+            "steps": [
+                {
+                    "category": s.category,
+                    "delta": str(s.delta),
+                    "merchants": [
+                        {"merchant": m, "delta": str(d)}
+                        for m, d in sorted(s.merchants.items(), key=lambda kv: -abs(kv[1]))
+                    ],
+                }
+                for s in wf.steps
+            ],
+        }
+
+    @app.get("/api/spending")
+    async def spending(month: str) -> dict[str, Any]:
+        _month(month)
+        totals: dict[str, dict[str, Decimal]] = {
+            "category": {},
+            "merchant": {},
+            "account": {},
+            "month": {m: Decimal("0.00") for m in service.months(repo)},
+        }
+
+        def add(group: str, key: str, value: Decimal) -> None:
+            totals[group][key] = totals[group].get(key, Decimal("0.00")) + value
+
+        for r in service.ledger_rows(repo):
+            if r.kind not in SPEND_KINDS:
+                continue
+            for category, amount in r.parts:
+                if category == PEOPLE:
+                    continue
+                value = spending_amount(r.kind, amount)
+                add("month", r.month, value)
+                if r.month == month:
+                    add("category", category, value)
+                    add("merchant", r.merchant, value)
+                    add("account", r.account_label, value)
+        out: dict[str, Any] = {}
+        for group, values in totals.items():
+            items = list(values.items())
+            if group != "month":
+                items.sort(key=lambda kv: kv[1], reverse=True)
+            out[group] = [{"name": k, "amount": str(v)} for k, v in items if v or group == "month"]
+        return out
+
+    @app.get("/api/transactions")
+    async def transactions(
+        q: str = "",
+        month: str = "",
+        category: str = "",
+        merchant: str = "",
+        account: str = "",
+        kind: str = "",
+        spend: bool = False,
+        ids: str = "",
+    ) -> dict[str, Any]:
+        months, kinds = _list(month), _list(kind)
+        wanted = {int(i) for i in _list(ids) if i.isdigit()}
+        rows, total = [], Decimal("0.00")
+        for r in service.ledger_rows(repo):
+            if (
+                (months and r.month not in months)
+                or (kinds and r.kind not in kinds)
+                or (merchant and r.merchant != merchant)
+                or (account and r.account_label != account)
+                or (wanted and r.id not in wanted)
+                or (
+                    q
+                    and q.upper() not in f"{r.txn.description} {r.txn.note} {r.txn.amount}".upper()
+                )
+                or (spend and r.kind not in SPEND_KINDS)
+            ):
+                continue
+            parts = [p for p in r.parts if not category or p[0] == category]
+            if spend and not category:
+                parts = [p for p in parts if p[0] != PEOPLE]
+            if not parts:
+                continue
+            for _, amount in parts:
+                if r.txn.currency == "INR":
+                    total += spending_amount(r.kind, amount) if spend else amount
+            rows.append(_txn(r))
+        rows.sort(key=lambda x: (x["date"], x["id"]), reverse=True)
+        return {"total": str(total), "rows": rows}
+
+    @app.get("/api/recurring")
+    async def recurring() -> list[dict[str, Any]]:
+        return [
+            {
+                "merchant": s.merchant,
+                "emi": s.merchant.startswith("EMI"),
+                "months": s.months,
+                "first": str(s.first),
+                "latest": str(s.latest),
+                "rise": str(s.latest - s.first),
+                "last_seen": s.last_seen.isoformat(),
+                "ids": s.ids,
+            }
+            for s in service.recurring(repo)
+        ]
+
+    @app.get("/api/fees")
+    async def fees() -> dict[str, Any]:
+        groups: dict[str, dict[str, Any]] = {}
+        total = Decimal("0.00")
+        for r in service.ledger_rows(repo):
+            if r.kind != Kind.FEE:
+                continue
+            name = _fee_name(r.txn.description)
+            group = groups.setdefault(name, {"name": name, "amount": Decimal("0.00"), "ids": []})
+            group["amount"] -= r.txn.amount
+            group["ids"].append(r.id)
+            total -= r.txn.amount
+        ranked = sorted(groups.values(), key=lambda g: g["amount"], reverse=True)
+        return {"total": str(total), "groups": [{**g, "amount": str(g["amount"])} for g in ranked]}
+
+    @app.get("/api/checks")
+    async def checks() -> dict[str, Any]:
+        found: dict[str, Any] = {k: [_txn(r) for r in v] for k, v in service.checks(repo).items()}
+        return {**found, "not_verified": service.unverified(repo)}
+
+    @app.get("/api/accounts")
+    async def accounts() -> dict[str, Any]:
+        return {"months": service.months(repo), "accounts": service.account_coverage(repo)}
+
+    @app.get("/api/export.csv")
+    async def export_csv() -> Response:
+        rows = [_txn(r) for r in service.ledger_rows(repo)]
+        return Response(
+            transactions_csv(rows),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="billdiff.export.csv"'},
+        )
+
+    # --- editing ---------------------------------------------------------------------
+    @app.get("/api/transactions/{txn_id}/similar")
+    async def similar(txn_id: int, category: str) -> dict[str, int]:
+        return {"count": len(service.similar_rows(repo, txn_id, category))}
+
+    @app.post("/api/transactions/{txn_id}/category")
+    async def set_category(txn_id: int, body: CategoryBody) -> dict[str, int]:
+        changed = service.set_category(repo, txn_id, body.category.strip(), similar=body.similar)
+        return {"changed": changed}
+
+    @app.post("/api/transactions/{txn_id}/note")
+    async def set_note(txn_id: int, body: NoteBody) -> dict[str, bool]:
+        service.set_note(repo, txn_id, body.note)
+        return {"ok": True}
+
+    @app.post("/api/transactions/{txn_id}/split")
+    async def split(txn_id: int, body: SplitBody) -> dict[str, bool]:
+        try:
+            parts = [(p.category.strip(), parse_amount(p.amount)) for p in body.parts]
+            service.split(repo, txn_id, parts)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ok": True}
+
+    @app.get("/api/rules")
+    async def list_rules() -> list[dict[str, str]]:
+        return [{"pattern": p, "category": c} for p, c in repo.user_rules()]
+
+    @app.post("/api/rules/delete")
+    async def delete_rule(body: dict[str, str]) -> dict[str, bool]:
+        with repo.atomic():
+            repo.delete_rule(body.get("pattern", ""))
+        return {"ok": True}
+
+    @app.post("/api/data/delete")
+    async def delete_data(body: DeleteBody) -> dict[str, bool]:
+        if body.confirm != DELETE_PHRASE:
+            raise HTTPException(400, f"type {DELETE_PHRASE} to confirm")
+        repo.delete_all()
+        pending.clear()
+        log.info("all data deleted")
+        return {"ok": True}
+
+    # --- importing -------------------------------------------------------------------
+    @app.post("/api/import/review")
+    async def import_review(
+        file: UploadFile = File(...),  # noqa: B008 - how FastAPI declares an upload
+        label: str = Form(..., min_length=1, max_length=60),
+        kind: AccountKind = Form(...),  # noqa: B008
+        last4: str = Form(..., pattern=r"^[0-9]{4}$"),
+        period_start: str = Form(""),
+        period_end: str = Form(""),
+        previous_due: str = Form(""),
+        total_due: str = Form(""),
+        due_date: str = Form(""),
+        mapping: str = Form(""),
+    ) -> dict[str, Any]:
+        name, data = file.filename or "upload", await file.read(MAX_BYTES + 1)
+        try:
+            period = (
+                Period(date.fromisoformat(period_start), date.fromisoformat(period_end))
+                if period_start and period_end
+                else None
+            )
+            if period and period.start > period.end:
+                raise ValueError("the period ends before it starts")
+            totals = service.CardTotals(
+                parse_amount(previous_due) if previous_due else None,
+                parse_amount(total_due) if total_due else None,
+                date.fromisoformat(due_date) if due_date else None,
+            )
+            columns = _mapping(mapping)
+        except (MoneyError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        try:
+            review = service.review_import(
+                repo,
+                filename=name,
+                data=data,
+                account_label=label.strip(),
+                account_kind=kind,
+                last4=last4,
+                mapping=columns,
+                period=period,
+                totals=totals,
+            )
+        except UnsupportedFile as exc:
+            return {"status": "unsupported", "message": str(exc)}
+        except TableError as exc:
+            return {"status": "needs_mapping", "message": str(exc), "table": _sample(name, data)}
+        now = time.monotonic()
+        for token in [t for t, (at, _) in pending.items() if now - at > REVIEW_TTL_SECONDS]:
+            del pending[token]
+        if len(pending) >= MAX_PENDING:
+            raise HTTPException(429, "too many unsaved files; save or cancel some first")
+        pending[review.token] = (now, review)
+        log.info("statement reviewed: %d rows", len(review.parsed.txns))
+        return {"status": "ready", **_review(review), "table": _sample(name, data)}
+
+    @app.post("/api/import/commit")
+    async def import_commit(body: CommitBody) -> dict[str, int]:
+        missing = [t for t in body.tokens if t not in pending]
+        if missing:
+            raise HTTPException(404, "that review has expired; add the file again")
+        saved = 0
+        for token in body.tokens:
+            saved += service.save_review(repo, pending.pop(token)[1]) is not None
+        log.info("statements saved: %d", saved)
+        return {"saved": saved, "skipped": len(body.tokens) - saved}
+
+    @app.post("/api/import/cancel")
+    async def import_cancel(body: CommitBody) -> dict[str, bool]:
+        for token in body.tokens:
+            pending.pop(token, None)
+        return {"ok": True}
+
+    # --- UI ----------------------------------------------------------------------------
+    @app.get("/api/{rest:path}")
+    async def unknown_api(rest: str) -> None:
+        raise HTTPException(404, "no such API route")
+
+    if (static_dir / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="ui")
+    else:
+
+        @app.get("/")
+        async def not_built() -> FileResponse:
+            raise HTTPException(503, "the UI is not built; run: npm --prefix frontend run build")
+
+    app.add_middleware(LocalOnlyMiddleware, port=port, max_body=MAX_BYTES + 64 * 1024)
+    return app
+
+
+def _month(text: str) -> tuple[int, int]:
+    try:
+        d = date.fromisoformat(f"{text}-01")
+    except ValueError as exc:
+        raise HTTPException(400, "month must look like 2026-11") from exc
+    return d.year, d.month
+
+
+def _list(text: str) -> list[str]:
+    return [part for part in text.split(",") if part]
+
+
+def _mapping(text: str) -> dict[str, str] | None:
+    if not text:
+        return None
+    raw = json.loads(text)
+    allowed = {*ROLES, "positive_means"}
+    if not isinstance(raw, dict) or not set(raw) <= allowed:
+        raise ValueError("the column mapping is not valid")
+    return {str(k): str(v) for k, v in raw.items() if v}
+
+
+def _sample(name: str, data: bytes) -> list[list[str]]:
+    try:
+        return [row for row in read_rows(name, data)[:40] if any(c.strip() for c in row)][:15]
+    except (UnsupportedFile, TableError):
+        return []
+
+
+def _fee_name(description: str) -> str:
+    text = description.upper()
+    for word, name in (
+        ("GST", "GST on charges"),
+        ("LATE", "Late fees"),
+        ("ANNUAL", "Annual fees"),
+        ("FOREX", "Forex charges"),
+    ):
+        if word in text:
+            return name
+    return "Interest"
+
+
+def _txn(r: service.LedgerRow) -> dict[str, Any]:
+    return {
+        "id": r.id,
+        "date": r.txn.txn_date.isoformat(),
+        "account": r.account_label,
+        "description": r.txn.description,
+        "amount": str(r.txn.amount),
+        "currency": r.txn.currency,
+        "category": r.txn.category,
+        "merchant": r.merchant,
+        "kind": r.kind.value,
+        "note": r.txn.note,
+        "splits": [{"category": c, "amount": str(abs(a))} for c, a in r.parts]
+        if len(r.parts) > 1
+        else [],
+    }
+
+
+def _review(review: service.ImportReview) -> dict[str, Any]:
+    rec, parsed = review.reconciliation, review.parsed
+    return {
+        "token": review.token,
+        "period": {"start": parsed.period.start.isoformat(), "end": parsed.period.end.isoformat()},
+        "rows": len(parsed.txns),
+        "new_rows": len(review.new_rows),
+        "duplicate_rows": review.duplicate_rows,
+        "already_imported": review.already_imported,
+        "verified": rec.verified,
+        "expected": str(rec.expected),
+        "stated": None if rec.stated is None else str(rec.stated),
+        "gap": None if rec.gap is None else str(rec.gap),
+        "reason": rec.reason,
+        "transfers": len(review.transfer_pairs),
+        "mapping": parsed.mapping,
+        "headers": parsed.headers,
+        "warnings": review.warnings,
+        "preview": [
+            {
+                "date": t.txn_date.isoformat(),
+                "description": t.description,
+                "amount": str(t.amount),
+                "currency": t.currency,
+            }
+            for t in parsed.txns[:200]
+        ],
+    }

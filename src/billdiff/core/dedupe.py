@@ -9,6 +9,8 @@ nothing. Outside the window, incoming rows are new and are added as they are.
 from __future__ import annotations
 
 from collections import Counter
+from datetime import date
+from decimal import Decimal
 
 from billdiff.core.types import Period, Txn
 
@@ -28,7 +30,7 @@ def rows_to_add(
         return window.start <= t.txn_date <= window.end
 
     stored_counts = Counter(t.dedupe_key for t in stored if in_window(t))
-    seen: Counter[tuple] = Counter()
+    seen: Counter[tuple[date, Decimal, str]] = Counter()
     result: list[Txn] = []
     for t in incoming:
         if not in_window(t):

@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+import logging
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from billdiff import demo
+from billdiff.export import neutralise
+from billdiff.store.db import open_db
+from billdiff.store.repo import Repo
+from billdiff.web.app import create_app
+
+URL = "http://127.0.0.1:8765"
+WRITE = {"x-billdiff": "1"}
+BANK = (Path(__file__).parent / "fixtures" / "demo_bank_a.csv").read_bytes()
+FORM = {"label": "Demo Bank A", "kind": "bank", "last4": "1234"}
+
+
+@pytest.fixture
+def client(repo: Repo, tmp_path: Path) -> TestClient:
+    return TestClient(create_app(repo, static_dir=tmp_path), base_url=URL)
+
+
+@pytest.fixture(scope="module")
+def full(tmp_path_factory: pytest.TempPathFactory) -> TestClient:
+    folder = tmp_path_factory.mktemp("api")
+    repo = Repo(open_db(folder / "demo.db", "k"))
+    demo.load_demo(repo)
+    return TestClient(create_app(repo, static_dir=folder), base_url=URL)
+
+
+def upload(client: TestClient, data: bytes, name: str = "a.csv", **form: str) -> Any:
+    return client.post(
+        "/api/import/review", files={"file": (name, data)}, data=FORM | form, headers=WRITE
+    )
+
+
+# --- local-only guard -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"host": "evil.example"},
+        {"host": "attacker.test:8765"},
+        {"origin": "https://evil.example"},
+        {"origin": "null"},
+        {"sec-fetch-site": "cross-site", "sec-fetch-dest": "empty"},
+    ],
+)
+def test_foreign_requests_are_refused(client: TestClient, headers: dict[str, str]) -> None:
+    assert client.get("/api/meta", headers=headers).status_code == 403
+
+
+def test_writes_need_the_custom_header(client: TestClient) -> None:
+    body = {"confirm": "DELETE ALL DATA"}
+    assert client.post("/api/data/delete", json=body).status_code == 403
+    assert client.post("/api/data/delete", json=body, headers=WRITE).status_code == 200
+
+
+def test_responses_carry_csp_and_never_cors(client: TestClient) -> None:
+    headers = client.get("/api/meta", headers={"origin": URL}).headers
+    assert "default-src 'self'" in headers["content-security-policy"]
+    assert "access-control-allow-origin" not in headers
+
+
+# --- numbers and the transactions behind them ------------------------------------------
+
+
+def test_money_is_never_a_json_number(full: TestClient) -> None:
+    def walk(value: Any) -> None:
+        assert not isinstance(value, float)
+        for child in value.values() if isinstance(value, dict) else value:
+            if isinstance(child, dict | list | float):
+                walk(child)
+
+    for path in ("overview?month=2026-11", "changes?month=2026-11", "spending?month=2026-11"):
+        walk(full.get(f"/api/{path}").json())
+    for path in ("transactions", "recurring", "fees", "checks", "accounts"):
+        walk(full.get(f"/api/{path}").json())
+
+
+def test_every_spending_number_equals_the_transactions_behind_it(full: TestClient) -> None:
+    def total(**params: str) -> Decimal:
+        query = {"month": "2026-11", "spend": "true"} | params
+        return Decimal(full.get("/api/transactions", params=query).json()["total"])
+
+    overview = full.get("/api/overview", params={"month": "2026-11"}).json()
+    assert total() == Decimal(overview["spending"])
+    spending = full.get("/api/spending", params={"month": "2026-11"}).json()
+    for group in ("category", "merchant", "account"):
+        assert spending[group]
+        for item in spending[group]:
+            assert total(**{group: item["name"]}) == Decimal(item["amount"]), item
+    for step in full.get("/api/changes", params={"month": "2026-11"}).json()["steps"]:
+        before = total(month="2026-10", category=step["category"])
+        assert total(category=step["category"]) - before == Decimal(step["delta"])
+
+
+def test_first_month_has_nothing_to_compare(full: TestClient) -> None:
+    body = full.get("/api/changes", params={"month": "2026-01"}).json()
+    assert body["available"] is False and len(body["missing"]["2025-12"]) == 4
+
+
+@pytest.mark.parametrize("raw", ['=HYPERLINK("x")', "+1+1", "-2+3", "@SUM(A1)", "\tcmd"])
+def test_export_neutralises_formulas(client: TestClient, raw: str) -> None:
+    assert neutralise(raw) == f"'{raw}"
+    quoted = raw.strip().replace('"', '""')
+    data = f'Date,Narration,Amount\n04/11/2026,"{quoted}",-5.00\n'.encode()
+    token = upload(client, data).json()["token"]
+    client.post("/api/import/commit", json={"tokens": [token]}, headers=WRITE)
+    line = client.get("/api/export.csv").text.splitlines()[1]
+    assert ",-5.00," in line
+    if raw[0] != "\t":
+        assert f"'{raw[0]}" in line
+
+
+# --- importing and editing --------------------------------------------------------------
+
+
+def test_review_then_commit(client: TestClient) -> None:
+    body = upload(client, BANK).json()
+    assert body["status"] == "ready" and body["verified"] and body["new_rows"] == 4
+    assert client.get("/api/transactions").json()["rows"] == []
+    commit = {"tokens": [body["token"]]}
+    assert client.post("/api/import/commit", json=commit, headers=WRITE).json()["saved"] == 1
+    assert len(client.get("/api/transactions").json()["rows"]) == 4
+    assert client.post("/api/import/commit", json=commit, headers=WRITE).status_code == 404
+
+
+def test_unreadable_files_get_a_helpful_state(client: TestClient) -> None:
+    assert upload(client, b"%PDF-1.7", "s.pdf").json()["status"] == "unsupported"
+    assert upload(client, b"\xff\xd8", "p.jpg").json()["status"] == "unsupported"
+    body = upload(client, b"When,What,Money\n04/11/2026,SHOP,-5\n").json()
+    assert body["status"] == "needs_mapping" and body["table"][0] == ["When", "What", "Money"]
+
+
+def test_bad_input_is_rejected(client: TestClient) -> None:
+    assert upload(client, BANK, last4="12").status_code == 422
+    assert upload(client, BANK, total_due="lots").status_code == 400
+    assert upload(client, b"x" * (11 * 1024 * 1024)).status_code == 413
+    assert client.get("/api/overview?month=nope").status_code == 400
+    missing = client.post("/api/transactions/999/note", json={"note": "x"}, headers=WRITE)
+    assert missing.status_code == 404
+
+
+def test_edit_category_note_and_split(client: TestClient) -> None:
+    token = upload(client, BANK).json()["token"]
+    client.post("/api/import/commit", json={"tokens": [token]}, headers=WRITE)
+    [row] = client.get("/api/transactions?q=netflix").json()["rows"]
+    url = f"/api/transactions/{row['id']}"
+    client.post(f"{url}/note", json={"note": "family plan"}, headers=WRITE)
+    parts = [{"category": "A", "amount": "600"}, {"category": "B", "amount": "49"}]
+    assert client.post(f"{url}/split", json={"parts": parts}, headers=WRITE).status_code == 200
+    bad = client.post(f"{url}/split", json={"parts": parts[:1]}, headers=WRITE)
+    assert bad.status_code == 400
+    [row] = client.get("/api/transactions?q=family").json()["rows"]
+    assert row["note"] == "family plan" and len(row["splits"]) == 2
+
+
+def test_logs_never_hold_personal_details(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    token = upload(client, BANK, "rahul-9876543210.csv").json()["token"]
+    client.post("/api/import/commit", json={"tokens": [token]}, headers=WRITE)
+    upload(client, b"Date,Narration,Amount\n99/99/2026,ACME SECRET,1\n")
+    assert "statements saved: 1" in caplog.text
+    for secret in ("NETFLIX", "SALARY", "21450", "649", "ACME", "rahul", "9876", "Demo Bank"):
+        assert secret not in caplog.text, secret

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import calendar
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from billdiff.core.types import Period
 
@@ -22,12 +22,25 @@ def month_period(year: int, month: int) -> Period:
     return Period(date(year, month, 1), date(year, month, last))
 
 
+def covers(periods: list[Period], target: Period) -> bool:
+    """True when the periods together leave no gap in target (card cycles rarely match months)."""
+    next_day = target.start
+    for p in sorted(periods, key=lambda p: p.start):
+        if p.start > next_day:
+            return False
+        if p.end >= target.end:
+            return True
+        next_day = max(next_day, p.end + timedelta(days=1))
+    return False
+
+
 def coverage_for_month(year: int, month: int, statements: dict[str, list[Period]]) -> MonthCoverage:
-    """A month is complete only when every known account has a statement covering all of it."""
+    """A month is complete only when every known account is covered on every day of it."""
     target = month_period(year, month)
+    if not statements:  # no statements at all is not a complete month
+        return MonthCoverage(year, month, complete=False, missing_accounts=())
     missing = []
     for label, periods in sorted(statements.items()):
-        covered = any(p.start <= target.start and p.end >= target.end for p in periods)
-        if not covered:
+        if not covers(periods, target):
             missing.append(label)
     return MonthCoverage(year, month, complete=not missing, missing_accounts=tuple(missing))

@@ -15,7 +15,7 @@ from decimal import Decimal
 from random import Random
 
 from billdiff.core.types import AccountKind, Period
-from billdiff.service import review_import, save_review
+from billdiff.service import CardTotals, review_import, save_review
 from billdiff.store.repo import Repo
 
 ZERO = Decimal("0.00")
@@ -39,19 +39,22 @@ def _d(month: int, day: int) -> date:
     return date(YEAR, month, day)
 
 
+def _spend(rnd: Random, low: int, high: int) -> Decimal:
+    return Decimal(-rnd.randint(low * 100, high * 100)) / 100
+
+
 def _card_a_charges(month: int, rnd: Random) -> list[Line]:
     """This month's card A charges and refunds. Payments are added separately."""
     lines = [
-        Line(2, "BIGBASKET ORDER 884213", Decimal(-rnd.randint(2800, 4200))),
-        Line(4, "AMAZON MARKETPLACE ORDER 4431", Decimal(-rnd.randint(600, 2400))),
-        Line(6, "SWIGGY ORDER 991", Decimal(-rnd.randint(350, 900))),
-        Line(9, "HPCL PETROL PUMP 2213", Decimal(-rnd.randint(1500, 2600))),
+        Line(2, "BIGBASKET ORDER 884213", _spend(rnd, 2800, 4200)),
+        Line(4, "AMAZON MARKETPLACE ORDER 4431", _spend(rnd, 600, 2400)),
+        Line(6, "SWIGGY ORDER 991", _spend(rnd, 350, 900)),
+        Line(9, "HPCL PETROL PUMP 2213", _spend(rnd, 1500, 2600)),
         Line(12, "BLUE TOKAI COFFEE", Decimal("-450.00")),
-        Line(12, "BLUE TOKAI COFFEE", Decimal("-450.00")),  # two genuine identical coffees
-        Line(16, "ZOMATO ORDER 7710", Decimal(-rnd.randint(400, 1100))),
-        Line(20, "BIGBASKET ORDER 990101", Decimal(-rnd.randint(1200, 2600))),
-        Line(22, "UBER TRIP 55120", Decimal(-rnd.randint(180, 520))),
-        Line(25, "PHARMEASY ORDER 3381", Decimal(-rnd.randint(250, 900))),
+        Line(16, "ZOMATO ORDER 7710", _spend(rnd, 400, 1100)),
+        Line(20, "BIGBASKET ORDER 990101", _spend(rnd, 1200, 2600)),
+        Line(22, "UBER TRIP 55120", _spend(rnd, 180, 520)),
+        Line(25, "PHARMEASY ORDER 3381", _spend(rnd, 250, 900)),
         Line(28, "NETFLIX SUBSCRIPTION", Decimal("-649.00") if month < 7 else Decimal("-699.00")),
     ]
     if month == 3:
@@ -63,6 +66,11 @@ def _card_a_charges(month: int, rnd: Random) -> list[Line]:
     if month == 6:  # looks like a double charge, three days apart
         lines.append(Line(19, "UBER TRIP 55120", Decimal(-300)))
         lines.append(Line(22, "UBER TRIP 55120", Decimal(-300)))
+    if month == 11:
+        lines.append(Line(12, "BLUE TOKAI COFFEE", Decimal("-450.00")))  # two real coffees
+        lines.append(Line(17, "LANTERN VENTURES 4471", Decimal("-1830.50")))  # unclear on purpose
+    if month == 12:
+        lines.append(Line(11, "NORTHWIND PHARMACY 118", Decimal("-764.25")))  # a new merchant
     if month == 8:  # one unusually large purchase
         lines.append(Line(13, "AMAZON MARKETPLACE ORDER 7812", Decimal("-24500.00")))
     return lines
@@ -70,10 +78,10 @@ def _card_a_charges(month: int, rnd: Random) -> list[Line]:
 
 def _card_b_charges(month: int, rnd: Random) -> list[Line]:
     lines = [
-        Line(3, "MYNTRA ORDER 2201", Decimal(-rnd.randint(900, 3200))),
-        Line(7, "INDIGO AIRLINES BOOKING 6613", Decimal(-rnd.randint(3500, 6500))),
-        Line(11, "CAFE MOCHA KORAMANGALA", Decimal(-rnd.randint(250, 700))),
-        Line(15, "IRCTC TICKET 88120", Decimal(-rnd.randint(600, 1400))),
+        Line(3, "MYNTRA ORDER 2201", _spend(rnd, 900, 3200)),
+        Line(7, "INDIGO AIRLINES BOOKING 6613", _spend(rnd, 3500, 6500)),
+        Line(11, "CAFE MOCHA KORAMANGALA", _spend(rnd, 250, 700)),
+        Line(15, "IRCTC TICKET 88120", _spend(rnd, 600, 1400)),
         Line(21, "SPOTIFY PREMIUM", Decimal("-119.00")),
         Line(24, "FOREX MARKUP 3.5% ON USD 12.00", Decimal("-35.00")),
     ]
@@ -119,59 +127,85 @@ def _month_period(month: int) -> Period:
     return Period(_d(month, 1), _d(month, calendar.monthrange(YEAR, month)[1]))
 
 
-def build_statements() -> list[tuple[str, bytes, tuple[str, AccountKind, str], Period]]:
-    """Return (file name, bytes, account, period) for every fictional statement, in order."""
+@dataclass(frozen=True, slots=True)
+class DemoStatement:
+    filename: str
+    data: bytes
+    account: tuple[str, AccountKind, str]
+    period: Period
+    totals: CardTotals | None = None
+
+
+def _card_totals(charges: dict[int, list[Line]], month: int, error: Decimal = ZERO) -> CardTotals:
+    """Each card is paid in full, so this month's total due is this month's net charges."""
+    following = date(YEAR + month // 12, month % 12 + 1, 18)
+    previous = _net_due(charges[month - 1]) if month > 1 else ZERO
+    return CardTotals(previous, _net_due(charges[month]) + error, following)
+
+
+def build_statements() -> list[DemoStatement]:
+    """Every fictional statement, oldest first."""
     rnd = Random(20260101)  # noqa: S311 - fixed seed, fictional data; not security
     charges_a = {m: _card_a_charges(m, rnd) for m in MONTHS}
     charges_b = {m: _card_b_charges(m, rnd) for m in MONTHS}
-    bank_a_bal, bank_b_bal = Decimal("10000.00"), Decimal("5000.00")
-    out: list[tuple[str, bytes, tuple[str, AccountKind, str], Period]] = []
+    bank_a_balance, bank_b_balance = Decimal("10000.00"), Decimal("5000.00")
+    out: list[DemoStatement] = []
 
     for m in MONTHS:
-        # Last month's net card due is paid this month: card shows the credit, bank the debit.
-        pay_a = _net_due(charges_a[m - 1]) if m > 1 else ZERO
-        pay_b = _net_due(charges_b[m - 1]) if m > 1 else ZERO
-        card_a = charges_a[m] + ([Line(5, "PAYMENT RECEIVED - THANK YOU", pay_a)] if pay_a else [])
-        card_b = charges_b[m] + ([Line(6, "PAYMENT RECEIVED - THANK YOU", pay_b)] if pay_b else [])
-
         bank_a = [
             Line(1, "SALARY ACME LABS", Decimal("90000.00")),
             Line(3, "NEFT RENT DEMO LANDLORD", Decimal("-18000.00")),
             Line(10, "IMPS TO SAVINGS DEMO BANK B", Decimal("-2000.00")),
-            Line(14, "ATM WDL 0023 MG ROAD", Decimal(-rnd.randint(2000, 5000))),
-            Line(19, f"UPI/RAHUL/{rnd.randint(10000, 99999)}", Decimal(-rnd.randint(200, 900))),
+            Line(14, "ATM WDL 0023 MG ROAD", Decimal(-100 * rnd.randint(20, 50))),
+            Line(19, f"UPI/RAHUL DEMO/{rnd.randint(10000, 99999)}", _spend(rnd, 200, 900)),
         ]
-        if pay_a:
-            bank_a.append(Line(5, "NEFT-CARD PMT ••9876", -pay_a))
-        if pay_b:
-            bank_a.append(Line(6, "NEFT-CARD PMT ••5544", -pay_b))
         bank_b = [Line(10, "IMPS FROM DEMO BANK A", Decimal("2000.00"))]
-        if m in (3, 6, 9, 12):
+        if m % 3 == 0:
             bank_b.append(Line(15, "INT CREDIT QUARTERLY", Decimal("450.00")))
+        card_a, card_b = list(charges_a[m]), list(charges_b[m])
+        if m > 1:  # last month's due: a credit on the card and a debit at the bank
+            due_a, due_b = _net_due(charges_a[m - 1]), _net_due(charges_b[m - 1])
+            card_a.append(Line(5, "PAYMENT RECEIVED - THANK YOU", due_a))
+            card_b.append(Line(6, "PAYMENT RECEIVED - THANK YOU", due_b))
+            bank_a.append(Line(5, "NEFT-CARD PMT ••9876", -due_a))
+            bank_a.append(Line(6, "NEFT-CARD PMT ••5544", -due_b))
 
-        bytes_a, bank_a_bal = _bank_csv(bank_a, m, bank_a_bal)
-        bytes_b, bank_b_bal = _bank_csv(bank_b, m, bank_b_bal)
-        period = _month_period(m)
-        out.append((f"bank-a-2026-{m:02d}.csv", bytes_a, BANK_A, period))
-        out.append((f"bank-b-2026-{m:02d}.csv", bytes_b, BANK_B, period))
-        out.append((f"card-a-2026-{m:02d}.csv", _card_csv(card_a, m), CARD_A, period))
-        out.append((f"card-b-2026-{m:02d}.csv", _card_csv(card_b, m), CARD_B, period))
+        data_a, bank_a_balance = _bank_csv(bank_a, m, bank_a_balance)
+        data_b, bank_b_balance = _bank_csv(bank_b, m, bank_b_balance)
+        period, tag = _month_period(m), f"{YEAR}-{m:02d}.csv"
+        # The last card B statement is out by 50.00 on purpose, to show "Not verified".
+        error = Decimal("50.00") if m == 12 else ZERO
+        out += [
+            DemoStatement(f"bank-a-{tag}", data_a, BANK_A, period),
+            DemoStatement(f"bank-b-{tag}", data_b, BANK_B, period),
+            DemoStatement(
+                f"card-a-{tag}", _card_csv(card_a, m), CARD_A, period, _card_totals(charges_a, m)
+            ),
+            DemoStatement(
+                f"card-b-{tag}",
+                _card_csv(card_b, m),
+                CARD_B,
+                period,
+                _card_totals(charges_b, m, error),
+            ),
+        ]
     return out
 
 
 def load_demo(repo: Repo) -> int:
     """Import every fictional statement through the normal review and save path."""
-    imported = 0
-    for name, data, (label, kind, last4), period in build_statements():
+    saved = 0
+    for s in build_statements():
+        label, kind, last4 = s.account
         review = review_import(
             repo,
-            filename=name,
-            data=data,
+            filename=s.filename,
+            data=s.data,
             account_label=label,
             account_kind=kind,
             last4=last4,
-            period=period,
+            period=s.period,
+            totals=s.totals,
         )
-        if save_review(repo, review) is not None:
-            imported += 1
-    return imported
+        saved += save_review(repo, review) is not None
+    return saved
