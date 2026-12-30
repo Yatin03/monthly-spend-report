@@ -1,0 +1,92 @@
+# BillDiff
+
+See where your money goes, what changed since last month, and why. BillDiff reads your bank and
+credit card statements on your own Mac and explains the difference between two months, down to
+each transaction.
+
+![The BillDiff overview with fictional data](docs/demo.png)
+
+## Try it
+
+You need macOS and [uv](https://docs.astral.sh/uv/). From a copy of this repository:
+
+```sh
+uv tool install .
+billdiff --demo
+```
+
+The demo has 12 fictional months across two banks and two cards. It is deleted when you stop it.
+
+## Use it
+
+| Command | What it does |
+| --- | --- |
+| `billdiff` | Opens the dashboard |
+| `billdiff import <files>` | Reviews and saves statements from the terminal |
+| `billdiff anonymise <file>` | Makes a fake copy of a statement that keeps only its layout |
+| `billdiff --demo` | Opens the dashboard with fictional data |
+
+For the best result, import every account for at least two full months. BillDiff compares complete
+months only.
+
+## Supported formats
+
+| Format | Status |
+| --- | --- |
+| CSV and TXT from any bank | Supported. Unusual columns can be mapped once and are remembered |
+| Excel `.xlsx` from any bank | Supported, first sheet only |
+| Excel `.xls` | Not supported. Save it as `.xlsx` or CSV |
+| PDF | Not supported yet. Parsers will be added one bank at a time |
+
+Card exports rarely include the total due. Type the previous due, total due and due date while
+importing to check the statement and see what you owe.
+
+## How the money is counted
+
+- Paying a card bill, or moving money between your own accounts, is a transfer and not spending.
+  Both sides are matched when the amount is equal, the dates are within three days, both
+  descriptions read like a transfer, and there is only one possible match.
+- A card payment without its other side is left out of spending and listed in Check these.
+- Refunds and cashback reduce spending. They are not income.
+- A purchase converted to EMI is not counted. Its instalments are.
+- Overlapping statements do not repeat transactions. Two identical purchases both stay.
+- A statement is "Verified" only when its printed totals match its rows exactly.
+
+## Privacy
+
+- Everything runs on your Mac. There is no telemetry and there are no external requests.
+- The dashboard listens on 127.0.0.1 only and refuses requests from other websites.
+- The database is encrypted with SQLCipher. Its key is in your macOS Keychain. If you lose that
+  key, the data cannot be recovered.
+- Statement files are read once and not kept.
+- Long numbers in descriptions, such as account, card and phone numbers, are cut to their last
+  four digits.
+- Logs hold counts only.
+- An exported CSV is not encrypted. Look after it.
+
+`billdiff anonymise` shows the whole result before saving. Read it before you share it.
+
+## Add a bank
+
+CSV and Excel need no code. If the columns are not recognised, map them on the Import screen. To
+make a layout work for everyone, add its column names to `_KEYWORDS` in
+`src/billdiff/parsers/table.py` and a fictional sample to `tests/fixtures`.
+
+A parser turns a file's bytes into a `ParsedStatement` (`src/billdiff/core/types.py`), with signed
+`Decimal` amounts where money out is negative. It does not match, categorise or save anything.
+Call it from `parse_file` in `src/billdiff/parsers/__init__.py`.
+
+Never commit a real statement. Run `billdiff anonymise` and check the result first.
+
+## Work on it
+
+```sh
+uv sync
+uv run ruff check src tests && uv run mypy && uv run pytest
+cd frontend && npm ci && npm test && npm run build && npm run e2e
+```
+
+The built UI in `src/billdiff/static` is committed so that installing does not need Node. Run
+`npm run build` after changing the UI.
+
+MIT licence.
