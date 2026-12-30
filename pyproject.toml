@@ -1,0 +1,47 @@
+[project]
+name = "billdiff"
+version = "0.1.0"
+description = "Local-first dashboard for bank and credit card statements"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "typer>=0.12",
+    "openpyxl>=3.1",
+    "keyring>=25",
+    "sqlcipher3>=0.5",
+]
+
+[project.scripts]
+billdiff = "billdiff.cli:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "hypothesis>=6.100",
+    "httpx>=0.27",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "types-openpyxl>=3.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.9.4,<0.10.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["S101"]
+
+[tool.mypy]
+strict = true
+files = ["src/billdiff"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

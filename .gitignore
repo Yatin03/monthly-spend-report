@@ -1,0 +1,39 @@
+# Real financial data: never commit
+statements/
+Statements/
+*.pdf
+*.csv
+*.xlsx
+*.xls
+!tests/fixtures/**/*.csv
+!tests/fixtures/**/*.xlsx
+exports/
+*.export.csv
+anonymised/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlcipher
+*.billdiff
+
+# Python / tooling
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Frontend
+node_modules/
+frontend/dist/
+src/billdiff/static/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
