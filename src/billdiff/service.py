@@ -356,6 +356,7 @@ def changes(repo: Repo, prev: tuple[int, int], cur: tuple[int, int]) -> Waterfal
 @dataclass(frozen=True, slots=True)
 class CardDue:
     account: str
+    period: Period
     total_due: Decimal
     remaining: Decimal
     due_date: date | None
@@ -387,6 +388,7 @@ def card_dues(repo: Repo) -> list[CardDue]:
         out.append(
             CardDue(
                 account_name(a),
+                s.period,
                 s.total_due,
                 max(ZERO, s.total_due - paid),
                 s.due_date,

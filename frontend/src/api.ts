@@ -1,0 +1,108 @@
+import { useCallback, useEffect, useState } from "react";
+
+export interface Txn {
+  id: number;
+  date: string;
+  account: string;
+  description: string;
+  amount: string;
+  currency: string;
+  category: string;
+  merchant: string;
+  kind: string;
+  note: string;
+  splits: { category: string; amount: string }[];
+}
+export interface AccountInfo {
+  name: string;
+  label: string;
+  kind: "bank" | "card";
+  last4: string;
+}
+export interface Meta {
+  demo: boolean;
+  months: string[];
+  complete_months: string[];
+  categories: string[];
+  accounts: AccountInfo[];
+}
+export interface Due {
+  account: string;
+  since: string;
+  total_due: string;
+  remaining: string;
+  due_date: string | null;
+  verified: boolean;
+  gap: string | null;
+}
+export interface Overview {
+  income: string;
+  spending: string;
+  people: string;
+  fees: string;
+  net: string;
+  other_credits: string;
+  foreign: Record<string, string>;
+  complete: boolean;
+  missing_accounts: string[];
+  dues: Due[];
+}
+export interface ChangeStep {
+  category: string;
+  delta: string;
+  merchants: { merchant: string; delta: string }[];
+}
+export type Changes =
+  | { available: false; previous: string; missing: Record<string, string[]> }
+  | {
+      available: true;
+      previous: string;
+      from_total: string;
+      to_total: string;
+      difference: string;
+      steps: ChangeStep[];
+    };
+export interface Item {
+  name: string;
+  amount: string;
+}
+export type Query = Record<string, string>;
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`/api/${path}`, init);
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const detail = typeof body.detail === "string" ? body.detail : "Check the details you entered.";
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
+export function post<T>(path: string, body: unknown): Promise<T> {
+  const form = body instanceof FormData;
+  return api<T>(path, {
+    method: "POST",
+    headers: { "x-billdiff": "1", ...(form ? {} : { "content-type": "application/json" }) },
+    body: form ? body : JSON.stringify(body),
+  });
+}
+
+export function useApi<T>(path: string) {
+  const [state, setState] = useState<{ path: string; data?: T; error?: string }>({ path });
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    let live = true;
+    api<T>(path).then(
+      (data) => live && setState({ path, data }),
+      (e: Error) => live && setState({ path, error: e.message }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [path, version]);
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  const current = state.path === path ? state : undefined;
+  return { data: current?.data, error: current?.error, reload };
+}
+
+export const queryString = (q: Query) => new URLSearchParams(q).toString();

@@ -1,0 +1,252 @@
+import { Check, CircleDashed, Download, Minus, TriangleAlert } from "lucide-react";
+import { useDeferredValue, useState, type FormEvent } from "react";
+import { post, queryString, useApi, type Txn } from "../api";
+import { monthName } from "../money";
+import { TransactionList } from "../Transactions";
+import { Amount, Loading, useApp } from "../ui";
+
+export function TransactionsPage() {
+  const { meta } = useApp();
+  const [filter, setFilter] = useState({ q: "", month: "", category: "", account: "" });
+  const query = useDeferredValue(queryString(filter));
+  const { data, error, reload } = useApi<{ total: string; rows: Txn[] }>(`transactions?${query}`);
+  const [last, setLast] = useState(data);
+  if (data && data !== last) setLast(data); // keep the old rows on screen while typing
+  const view = data ?? last;
+  const set = (key: keyof typeof filter) => (e: { target: { value: string } }) =>
+    setFilter({ ...filter, [key]: e.target.value });
+  return (
+    <section className="panel">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1>Transactions</h1>
+        <a className="btn" href="/api/export.csv" download>
+          <Download size={16} aria-hidden="true" />
+          Export CSV
+        </a>
+      </div>
+      <div className="mt-4 mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label>
+          <span className="label">Search</span>
+          <input type="search" className="field" value={filter.q} onChange={set("q")} />
+        </label>
+        <Select label="Month" value={filter.month} onChange={set("month")}>
+          {[...meta.months].reverse().map((m) => (
+            <option key={m} value={m}>
+              {monthName(m)}
+            </option>
+          ))}
+        </Select>
+        <Select label="Category" value={filter.category} onChange={set("category")}>
+          {meta.categories.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </Select>
+        <Select label="Account" value={filter.account} onChange={set("account")}>
+          {meta.accounts.map((a) => (
+            <option key={a.name}>{a.name}</option>
+          ))}
+        </Select>
+      </div>
+      {!view ? (
+        <Loading error={error} />
+      ) : (
+        <>
+          <p className="mb-3 text-sm text-soft" role="status">
+            {view.rows.length} found, adding up to <Amount value={view.total} />
+          </p>
+          <TransactionList key={query} rows={view.rows} onChange={reload} />
+        </>
+      )}
+    </section>
+  );
+}
+
+function Select({
+  label,
+  value,
+  onChange,
+  children,
+}: {
+  label: string;
+  value: string;
+  onChange: (e: { target: { value: string } }) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <label>
+      <span className="label">{label}</span>
+      <select className="field" value={value} onChange={onChange}>
+        <option value="">All</option>
+        {children}
+      </select>
+    </label>
+  );
+}
+
+interface Coverage {
+  months: string[];
+  accounts: {
+    name: string;
+    kind: string;
+    months: Record<string, { status: "full" | "partial" | "missing"; verified: boolean }>;
+  }[];
+}
+const STATES = {
+  verified: { icon: Check, text: "Complete and verified", tone: "text-ok" },
+  full: { icon: TriangleAlert, text: "Complete, not verified", tone: "text-warn" },
+  partial: { icon: CircleDashed, text: "Part of the month", tone: "text-warn" },
+  missing: { icon: Minus, text: "Statement missing", tone: "text-soft" },
+};
+
+export function AccountsPage() {
+  const { open } = useApp();
+  const { data, error } = useApi<Coverage>("accounts");
+  if (!data) return <Loading error={error} />;
+  return (
+    <section className="panel">
+      <h1>Accounts</h1>
+      <ul className="mt-3 mb-5 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+        {Object.values(STATES).map(({ icon: Icon, text, tone }) => (
+          <li key={text} className="flex items-center gap-1.5">
+            <Icon size={16} aria-hidden="true" className={tone} />
+            {text}
+          </li>
+        ))}
+      </ul>
+      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Coverage by month">
+        <table className="w-full border-collapse text-sm">
+          <thead>
+            <tr>
+              <th scope="col" className="sticky left-0 bg-card py-2 pr-4 text-left font-medium">
+                Account
+              </th>
+              {data.months.map((m) => (
+                <th key={m} scope="col" className="px-1 py-2 font-medium whitespace-nowrap">
+                  {monthName(m, false)}
+                  <span className="block text-xs font-normal text-soft">{m.slice(0, 4)}</span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {data.accounts.map((a) => (
+              <tr key={a.name} className="border-t border-line">
+                <th
+                  scope="row"
+                  className="sticky left-0 max-w-36 bg-card py-2 pr-4 text-left font-medium"
+                >
+                  {a.name}
+                </th>
+                {data.months.map((m) => {
+                  const cell = a.months[m]!;
+                  const key = cell.status === "full" && cell.verified ? "verified" : cell.status;
+                  const { icon: Icon, text, tone } = STATES[key];
+                  return (
+                    <td key={m} className="p-0.5 text-center">
+                      <button
+                        type="button"
+                        title={text}
+                        aria-haspopup="dialog"
+                        className="inline-flex size-9 items-center justify-center rounded-lg hover:bg-sunk"
+                        onClick={() =>
+                          open(`${a.name}, ${monthName(m)}`, { account: a.name, month: m })
+                        }
+                      >
+                        <Icon size={18} aria-hidden="true" className={tone} />
+                        <span className="sr-only">{text}, show transactions</span>
+                      </button>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+const PHRASE = "DELETE ALL DATA";
+
+export function SettingsPage() {
+  const { refresh } = useApp();
+  const rules = useApi<{ pattern: string; category: string }[]>("rules");
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+
+  async function wipe(event: FormEvent) {
+    event.preventDefault();
+    try {
+      await post("data/delete", { confirm: text });
+      refresh();
+      location.hash = "#/";
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <h1>Settings</h1>
+      <section className="panel">
+        <h2>Your category rules</h2>
+        <p className="mt-1 text-sm text-soft">
+          Added when you change a category for all similar transactions. Deleting a rule affects
+          future imports only.
+        </p>
+        {rules.data?.length === 0 && <p className="mt-4 text-sm">No rules of your own yet.</p>}
+        <ul className="mt-3">
+          {rules.data?.map((r) => (
+            <li
+              key={r.pattern}
+              className="flex items-center justify-between gap-4 border-t border-line py-2"
+            >
+              <span className="min-w-0 break-words">
+                {r.pattern} is {r.category}
+              </span>
+              <button
+                type="button"
+                className="btn"
+                aria-label={`Delete the rule for ${r.pattern}`}
+                onClick={() =>
+                  post("rules/delete", { pattern: r.pattern }).then(rules.reload, (e: Error) =>
+                    setError(e.message),
+                  )
+                }
+              >
+                Delete
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="panel">
+        <h2>Delete all data</h2>
+        <p className="mt-1 text-sm text-soft">
+          Removes every account, statement, transaction, note and rule from this computer. This
+          cannot be undone. Your original statement files are not touched.
+        </p>
+        <form onSubmit={wipe} className="mt-4 flex flex-wrap items-end gap-3">
+          <label className="w-full sm:w-64">
+            <span className="label">Type {PHRASE}</span>
+            <input
+              className="field"
+              autoComplete="off"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+          </label>
+          <button type="submit" className="btn" disabled={text !== PHRASE}>
+            Delete all data
+          </button>
+        </form>
+        {error && (
+          <p role="alert" className="mt-3 text-sm text-warn">
+            {error}
+          </p>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import secrets
+import signal
 import socket
+import sys
 import tempfile
 import threading
 import webbrowser
@@ -58,6 +60,8 @@ def main(
     if not demo:
         serve(open_ledger(), port=port, browser=browser, demo=False)
         return
+    # A plain kill would skip the clean-up below; turn it into a normal exit.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     with tempfile.TemporaryDirectory(prefix="billdiff-demo-") as folder:
         repo = Repo(open_db(Path(folder) / "demo.db", secrets.token_hex(32)))
         load_demo(repo)

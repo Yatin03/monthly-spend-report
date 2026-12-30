@@ -3,7 +3,8 @@ name = "billdiff"
 version = "0.1.0"
 description = "Local-first dashboard for bank and credit card statements"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",

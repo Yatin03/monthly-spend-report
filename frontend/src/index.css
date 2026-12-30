@@ -1,0 +1,137 @@
+@import "tailwindcss";
+@import "@fontsource-variable/figtree";
+
+:root {
+  color-scheme: light;
+  --page: #eef2f3;
+  --card: #ffffff;
+  --sunk: #f5f8f8;
+  --ink: #14262c;
+  --soft: #4c626a;
+  --line: #d5dfe1;
+  --strong-line: #82959c;
+  --accent: #17586b;
+  --on-accent: #ffffff;
+  --more: #b3541e;
+  --less: #2a78a8;
+  --warn: #7a4b00;
+  --warn-bg: #fdf1d8;
+  --ok: #1c6640;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0f1619;
+    --card: #182024;
+    --sunk: #1f292e;
+    --ink: #e6eef0;
+    --soft: #a3b5bb;
+    --line: #2d3a40;
+    --strong-line: #6d828a;
+    --accent: #7cc4d8;
+    --on-accent: #0d1c21;
+    --more: #d9763a;
+    --less: #4a97c9;
+    --warn: #f2c46b;
+    --warn-bg: #352a12;
+    --ok: #7fcf9f;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0f1619;
+  --card: #182024;
+  --sunk: #1f292e;
+  --ink: #e6eef0;
+  --soft: #a3b5bb;
+  --line: #2d3a40;
+  --strong-line: #6d828a;
+  --accent: #7cc4d8;
+  --on-accent: #0d1c21;
+  --more: #d9763a;
+  --less: #4a97c9;
+  --warn: #f2c46b;
+  --warn-bg: #352a12;
+  --ok: #7fcf9f;
+}
+
+@theme inline {
+  --font-sans: "Figtree Variable", system-ui, sans-serif;
+  --color-page: var(--page);
+  --color-card: var(--card);
+  --color-sunk: var(--sunk);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-strong: var(--strong-line);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-more: var(--more);
+  --color-less: var(--less);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-ok: var(--ok);
+}
+
+@layer base {
+  body {
+    @apply bg-page text-ink antialiased;
+  }
+  button,
+  summary {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  h1 {
+    @apply text-2xl font-semibold tracking-tight text-balance;
+  }
+  h2 {
+    @apply text-lg font-semibold;
+  }
+  dialog::backdrop {
+    background: rgb(8 16 19 / 0.55);
+  }
+}
+
+@layer components {
+  .panel {
+    @apply rounded-xl bg-card p-5 sm:p-6;
+  }
+  .btn {
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-strong bg-card px-3.5 text-sm font-medium hover:bg-sunk;
+  }
+  .btn-main {
+    @apply border-accent bg-accent text-on-accent hover:bg-accent hover:opacity-90;
+  }
+  .field {
+    @apply min-h-10 w-full min-w-0 rounded-lg border border-strong bg-card px-3 text-sm;
+  }
+  .label {
+    @apply mb-1 block text-sm text-soft;
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+  .link {
+    @apply underline decoration-strong decoration-1 underline-offset-4 hover:decoration-ink;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .grow {
+    animation: grow 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  @keyframes grow {
+    from {
+      transform: scaleX(0);
+    }
+  }
+}

@@ -1,0 +1,145 @@
+import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, X } from "lucide-react";
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import type { Meta, Query } from "./api";
+import { format } from "./money";
+
+export interface AppState {
+  meta: Meta;
+  month: string;
+  hidden: boolean;
+  open: (title: string, query: Query) => void;
+  refresh: () => void;
+}
+export const AppContext = createContext<AppState | null>(null);
+export function useApp(): AppState {
+  const value = useContext(AppContext);
+  if (!value) throw new Error("AppContext is missing");
+  return value;
+}
+
+export function Amount({
+  value,
+  signed,
+  currency,
+}: {
+  value: string;
+  signed?: boolean;
+  currency?: string;
+}) {
+  const { hidden } = useApp();
+  if (hidden)
+    return (
+      <span className="num">
+        <span aria-hidden="true">₹••••</span>
+        <span className="sr-only">amount hidden</span>
+      </span>
+    );
+  return <span className="num whitespace-nowrap">{format(value, { signed, currency })}</span>;
+}
+
+/** A number that opens the transactions behind it. */
+export function Drill({
+  value,
+  title,
+  query,
+  signed,
+  className = "",
+}: {
+  value: string;
+  title: string;
+  query: Query;
+  signed?: boolean;
+  className?: string;
+}) {
+  const { open } = useApp();
+  return (
+    <button
+      type="button"
+      className={`link text-left ${className}`}
+      onClick={() => open(title, query)}
+      aria-haspopup="dialog"
+    >
+      <Amount value={value} signed={signed} />
+      <span className="sr-only">, show transactions for {title}</span>
+    </button>
+  );
+}
+
+export function Direction({ up }: { up: boolean }) {
+  const Icon = up ? ArrowUp : ArrowDown;
+  return (
+    <>
+      <Icon size={16} aria-hidden="true" className={up ? "text-more" : "text-less"} />
+      <span className="sr-only">{up ? "up" : "down"}</span>
+    </>
+  );
+}
+
+export function Status({ ok, children }: { ok: boolean; children: ReactNode }) {
+  const Icon = ok ? CheckCircle2 : AlertTriangle;
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 text-sm font-medium ${ok ? "text-ok" : "text-warn"}`}
+    >
+      <Icon size={16} aria-hidden="true" className="shrink-0" />
+      <span>{children}</span>
+    </span>
+  );
+}
+
+export function Notice({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="flex gap-3 rounded-lg bg-warn-bg p-4 text-sm">
+      <AlertTriangle size={18} aria-hidden="true" className="mt-0.5 shrink-0 text-warn" />
+      <div className="min-w-0">
+        <p className="font-semibold">{title}</p>
+        {children && <div className="mt-1 text-soft">{children}</div>}
+      </div>
+    </div>
+  );
+}
+
+export function Loading({ error }: { error?: string }) {
+  if (error) return <Notice title="This did not load">{error}</Notice>;
+  return (
+    <p role="status" className="py-10 text-soft">
+      Loading…
+    </p>
+  );
+}
+
+export function Dialog({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onClose={(e) => e.target === ref.current && onClose()}
+      onClick={(e) => e.target === ref.current && onClose()}
+      className="m-0 ml-auto h-dvh max-h-none w-full max-w-2xl bg-card text-ink"
+    >
+      <div className="flex min-h-full flex-col p-5 sm:p-6">
+        <div className="mb-4 flex items-start justify-between gap-4">
+          <h2 className="text-xl">{title}</h2>
+          <button type="button" className="btn px-2.5" onClick={onClose} aria-label="Close">
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
+}

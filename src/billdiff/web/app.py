@@ -114,6 +114,7 @@ def create_app(
             "dues": [
                 {
                     "account": d.account,
+                    "since": d.period.start.isoformat(),
                     "total_due": str(d.total_due),
                     "remaining": str(d.remaining),
                     "due_date": d.due_date.isoformat() if d.due_date else None,
@@ -198,6 +199,7 @@ def create_app(
         kind: str = "",
         spend: bool = False,
         ids: str = "",
+        since: str = "",
     ) -> dict[str, Any]:
         months, kinds = _list(month), _list(kind)
         wanted = {int(i) for i in _list(ids) if i.isdigit()}
@@ -209,6 +211,7 @@ def create_app(
                 or (merchant and r.merchant != merchant)
                 or (account and r.account_label != account)
                 or (wanted and r.id not in wanted)
+                or (since and r.txn.txn_date.isoformat() < since)
                 or (
                     q
                     and q.upper() not in f"{r.txn.description} {r.txn.note} {r.txn.amount}".upper()
