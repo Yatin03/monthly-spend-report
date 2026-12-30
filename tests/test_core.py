@@ -1,0 +1,254 @@
+from datetime import date
+from decimal import Decimal
+from random import Random
+
+from hypothesis import given
+from hypothesis import strategies as st
+
+from billdiff.core.categorise import PEOPLE, UNCATEGORISED, categorise, merchant_of
+from billdiff.core.classify import Kind, classify, spending_amount
+from billdiff.core.compare import SpendRow, what_changed
+from billdiff.core.coverage import coverage_for_month
+from billdiff.core.dedupe import rows_to_add
+from billdiff.core.match import find_transfer_pairs
+from billdiff.core.reconcile import reconcile_bank, reconcile_card
+from billdiff.core.types import AccountKind, Period, Txn
+
+D = Decimal
+BANK, CARD = AccountKind.BANK, AccountKind.CARD
+KINDS = {"bank-1234": BANK, "card-9876": CARD, "bank-5555": BANK}
+
+
+def t(day: int, desc: str, amt: str, acct: str = "card-9876", month: int = 11) -> Txn:
+    return Txn(date(2026, month, day), desc, D(amt), account=acct)
+
+
+# --- card payment and own transfers -------------------------------------------------
+
+
+def test_card_payment_matches_bank_debit_exactly_once() -> None:
+    bank_debit = t(5, "NEFT-CARD PMT", "-21450.00", acct="bank-1234")
+    card_credit = t(5, "PAYMENT RECEIVED - THANK YOU", "21450.00", acct="card-9876")
+    pairs = find_transfer_pairs([bank_debit, card_credit], KINDS)
+    assert pairs == [(bank_debit, card_credit)]
+
+
+def test_card_purchase_never_pairs_with_salary_of_same_amount() -> None:
+    purchase = t(4, "AMAZON", "-50000.00", acct="card-9876")
+    salary = t(5, "SALARY NOV", "50000.00", acct="bank-1234")
+    assert find_transfer_pairs([purchase, salary], KINDS) == []
+
+
+def test_own_transfer_between_two_banks() -> None:
+    out = t(10, "IMPS TO SAVINGS", "-2000.00", acct="bank-1234")
+    inn = t(11, "IMPS FROM CURRENT", "2000.00", acct="bank-5555")
+    assert find_transfer_pairs([out, inn], KINDS) == [(out, inn)]
+
+
+def test_ambiguous_transfer_is_not_linked() -> None:
+    out = t(10, "PAYMENT", "-500.00", acct="bank-1234")
+    in1 = t(10, "PAYMENT RECEIVED", "500.00", acct="card-9876")
+    in2 = t(11, "PAYMENT RECEIVED", "500.00", acct="card-9876")
+    assert find_transfer_pairs([out, in1, in2], KINDS) == []
+
+
+def test_transfer_outside_three_days_is_not_linked() -> None:
+    out = t(1, "NEFT", "-900.00", acct="bank-1234")
+    inn = t(9, "PAYMENT", "900.00", acct="card-9876")
+    assert find_transfer_pairs([out, inn], KINDS) == []
+
+
+# --- overlapping statements and identical purchases -------------------------------
+
+
+def test_overlap_keeps_identical_purchases_and_drops_copies() -> None:
+    p1 = Period(date(2026, 11, 1), date(2026, 11, 15))
+    p2 = Period(date(2026, 11, 10), date(2026, 11, 30))
+    stored = [
+        t(12, "BLUE TOKAI COFFEE", "-450.00"),
+        t(12, "BLUE TOKAI COFFEE", "-450.00"),  # two genuine coffees
+        t(11, "FLIPKART", "-1200.00"),
+    ]
+    incoming = [
+        t(12, "BLUE TOKAI COFFEE", "-450.00"),
+        t(12, "BLUE TOKAI COFFEE", "-450.00"),
+        t(11, "FLIPKART", "-1200.00"),
+        t(20, "NETFLIX", "-649.00"),
+    ]
+    add = rows_to_add(stored, incoming, p1, p2)
+    assert [x.description for x in add] == ["NETFLIX"]
+
+
+def test_overlap_adds_third_identical_purchase_seen_only_in_new_statement() -> None:
+    p1 = Period(date(2026, 11, 1), date(2026, 11, 15))
+    p2 = Period(date(2026, 11, 10), date(2026, 11, 30))
+    stored = [t(12, "BLUE TOKAI COFFEE", "-450.00")]
+    incoming = [t(12, "BLUE TOKAI COFFEE", "-450.00"), t(12, "BLUE TOKAI COFFEE", "-450.00")]
+    assert len(rows_to_add(stored, incoming, p1, p2)) == 1
+
+
+def test_reimporting_the_same_statement_adds_nothing() -> None:
+    p = Period(date(2026, 11, 1), date(2026, 11, 30))
+    rows = [t(3, "X", "-1.00"), t(3, "X", "-1.00"), t(4, "Y", "-2.00")]
+    assert rows_to_add(rows, rows, p, p) == []
+
+
+# --- refunds, fees, EMIs ----------------------------------------------------------
+
+
+def test_refund_is_not_income_and_reduces_spending() -> None:
+    refund = t(14, "ELECTRONICS MART REFUND", "500.00")
+    kind = classify(refund, CARD)
+    assert kind == Kind.REFUND
+    assert spending_amount(kind, refund.amount) == D("-500.00")
+
+
+def test_salary_is_income_and_other_credit_is_not() -> None:
+    assert classify(t(1, "SALARY NOV", "90000.00", acct="bank-1234"), BANK) == Kind.INCOME
+    assert classify(t(1, "UPI FROM RAHUL", "300.00", acct="bank-1234"), BANK) == Kind.OTHER_CREDIT
+
+
+def test_emi_conversion_line_is_excluded_instalments_count() -> None:
+    conversion = t(2, "EMI CONVERSION AMAZON", "-12000.00")
+    instalment = t(3, "EMI 1/6 AMAZON", "-2040.00")
+    assert classify(conversion, CARD) == Kind.EMI_PRINCIPAL
+    assert classify(instalment, CARD) == Kind.SPENDING
+
+
+def test_card_fees_are_fee_kind() -> None:
+    assert classify(t(9, "INTEREST CHARGED", "-200.00"), CARD) == Kind.FEE
+    assert classify(t(9, "GST ON INTEREST", "-36.00"), CARD) == Kind.FEE
+
+
+def test_unmatched_card_payment_is_excluded_and_flagged() -> None:
+    assert classify(t(5, "PAYMENT RECEIVED", "21450.00"), CARD) == Kind.CARD_PAYMENT_UNMATCHED
+
+
+# --- categories -------------------------------------------------------------------
+
+
+def test_default_categories_for_indian_merchants() -> None:
+    assert categorise("UPI/SWIGGY/123") == "Dining"
+    assert categorise("POS AMAZON PRIME MEMBERSHIP") == "Subscriptions"
+    assert categorise("POS AMAZON MARKETPLACE") == "Shopping"
+    assert categorise("ATM WDL 0023 MG ROAD") == "Cash"
+    assert categorise("UPI/RAHUL/99887") == PEOPLE
+    assert categorise("XYZ TRADING 77") == UNCATEGORISED
+
+
+def test_merchant_name_drops_reference_numbers() -> None:
+    assert merchant_of("BIGBASKET ORDER 884213") == "BIGBASKET ORDER"
+
+
+# --- reconciliation ---------------------------------------------------------------
+
+
+def test_card_reconciliation_from_worked_example() -> None:
+    r = reconcile_card(
+        previous_due=D("12000.00"),
+        purchases=D("8450.75"),
+        charges=D("236.00"),
+        payments=D("12000.00"),
+        credits=D("500.00"),
+        total_due=D("8186.75"),
+    )
+    assert r.expected == D("8186.75") and r.verified
+
+
+def test_card_reconciliation_shows_gap_when_it_fails() -> None:
+    r = reconcile_card(
+        previous_due=D("12000.00"),
+        purchases=D("8450.75"),
+        charges=D("236.00"),
+        payments=D("12000.00"),
+        credits=D("500.00"),
+        total_due=D("8236.75"),
+    )
+    assert not r.verified and r.gap == D("50.00")
+
+
+def test_bank_reconciliation() -> None:
+    ok = reconcile_bank(D("1000.00"), D("1150.00"), [D("300.00"), D("-150.00")])
+    bad = reconcile_bank(D("1000.00"), D("1160.00"), [D("300.00"), D("-150.00")])
+    assert ok.verified and not bad.verified and bad.gap == D("10.00")
+
+
+def test_reconciliation_without_totals_is_not_verified() -> None:
+    r = reconcile_bank(None, None, [D("1.00")])
+    assert not r.verified and r.reason
+
+
+# --- waterfall --------------------------------------------------------------------
+
+
+def test_waterfall_worked_example_adds_up() -> None:
+    prev = [
+        SpendRow("Groceries", "BIGBASKET", D("8000.00")),
+        SpendRow("Dining", "SWIGGY", D("3200.00")),
+        SpendRow("Subscriptions", "STREAMCO", D("1500.00")),
+        SpendRow("Fuel", "HPCL", D("2000.00")),
+    ]
+    cur = [
+        SpendRow("Groceries", "BIGBASKET", D("8000.00")),
+        SpendRow("Groceries", "KIRANA", D("1250.50")),
+        SpendRow("Dining", "SWIGGY", D("2800.00")),
+        SpendRow("Subscriptions", "STREAMCO", D("1650.00")),
+        SpendRow("Shopping", "ELECTRONICS MART", D("4000.00")),
+    ]
+    w = what_changed(prev, cur)
+    assert w.prev_total == D("14700.00") and w.cur_total == D("17700.50")
+    assert w.difference == D("3000.50")
+    deltas = {s.category: s.delta for s in w.steps}
+    assert deltas == {
+        "Groceries": D("1250.50"),
+        "Dining": D("-400.00"),
+        "Subscriptions": D("150.00"),
+        "Fuel": D("-2000.00"),
+        "Shopping": D("4000.00"),
+    }
+
+
+@given(
+    st.lists(
+        st.tuples(
+            st.sampled_from(["Groceries", "Dining", "Fuel", "Shopping", "Fees"]),
+            st.sampled_from(["A", "B", "C"]),
+            st.integers(min_value=0, max_value=10_000_000),
+        ),
+        max_size=30,
+    ),
+    st.lists(
+        st.tuples(
+            st.sampled_from(["Groceries", "Dining", "Fuel", "Shopping", "Fees"]),
+            st.sampled_from(["A", "B", "C"]),
+            st.integers(min_value=0, max_value=10_000_000),
+        ),
+        max_size=30,
+    ),
+)
+def test_changes_always_sum_to_total_difference(prev_raw, cur_raw) -> None:
+    prev = [SpendRow(c, m, D(v) / 100) for c, m, v in prev_raw]
+    cur = [SpendRow(c, m, D(v) / 100) for c, m, v in cur_raw]
+    w = what_changed(prev, cur)
+    assert sum((s.delta for s in w.steps), D("0")) == w.difference
+    for s in w.steps:
+        assert sum(s.merchants.values(), D("0")) == s.delta
+
+
+def test_random_ledger_reshuffle_keeps_difference_exact() -> None:
+    rnd = Random(7)  # noqa: S311 - test data, not security
+    rows = [SpendRow("Fuel", "HPCL", D(rnd.randint(1, 999999)) / 100) for _ in range(50)]
+    w = what_changed(rows, rows[:20])
+    assert w.difference == -sum((r.amount for r in rows[20:]), D("0"))
+
+
+# --- coverage ---------------------------------------------------------------------
+
+
+def test_partial_month_is_flagged_with_missing_account() -> None:
+    stmts = {
+        "bank-1234": [Period(date(2026, 11, 1), date(2026, 11, 30))],
+        "card-9876": [Period(date(2026, 11, 1), date(2026, 11, 15))],
+    }
+    cov = coverage_for_month(2026, 11, stmts)
+    assert not cov.complete and cov.missing_accounts == ("card-9876",)
