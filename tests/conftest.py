@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from billdiff import service
-from billdiff.core.types import AccountKind
-from billdiff.store.db import open_db
-from billdiff.store.repo import Repo
+from kharchagatha import service
+from kharchagatha.core.types import AccountKind
+from kharchagatha.store.db import open_db
+from kharchagatha.store.repo import Repo
 
 Import = Callable[..., service.ImportReview]
 

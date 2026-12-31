@@ -121,65 +121,6 @@ wheels = [
 ]
 
 [[package]]
-name = "billdiff"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "defusedxml" },
-    { name = "fastapi" },
-    { name = "keyring" },
-    { name = "openpyxl" },
-    { name = "pdfplumber" },
-    { name = "python-multipart" },
-    { name = "sqlcipher3" },
-    { name = "typer" },
-    { name = "uvicorn" },
-]
-
-[package.dev-dependencies]
-app = [
-    { name = "pyinstaller" },
-    { name = "pywebview" },
-]
-dev = [
-    { name = "httpx" },
-    { name = "hypothesis" },
-    { name = "mypy" },
-    { name = "pypdf" },
-    { name = "pytest" },
-    { name = "ruff" },
-    { name = "types-openpyxl" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "defusedxml", specifier = ">=0.7.1" },
-    { name = "fastapi", specifier = ">=0.115" },
-    { name = "keyring", specifier = ">=25" },
-    { name = "openpyxl", specifier = ">=3.1" },
-    { name = "pdfplumber", specifier = ">=0.11.7" },
-    { name = "python-multipart", specifier = ">=0.0.37" },
-    { name = "sqlcipher3", specifier = ">=0.5" },
-    { name = "typer", specifier = ">=0.12" },
-    { name = "uvicorn", specifier = ">=0.30" },
-]
-
-[package.metadata.requires-dev]
-app = [
-    { name = "pyinstaller", specifier = ">=6.22" },
-    { name = "pywebview", specifier = ">=6.2" },
-]
-dev = [
-    { name = "httpx", specifier = ">=0.27" },
-    { name = "hypothesis", specifier = ">=6.100" },
-    { name = "mypy", specifier = ">=1.11" },
-    { name = "pypdf", specifier = ">=5" },
-    { name = "pytest", specifier = ">=8" },
-    { name = "ruff", specifier = ">=0.6" },
-    { name = "types-openpyxl", specifier = ">=3.1" },
-]
-
-[[package]]
 name = "bottle"
 version = "0.13.5"
 source = { registry = "https://pypi.org/simple" }
@@ -797,6 +738,65 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/43/4b/674af6ef2f97d56f0ab5153bf0bfa28ccb6c3ed4d1babf4305449668807b/keyring-25.7.0.tar.gz", hash = "sha256:fe01bd85eb3f8fb3dd0405defdeac9a5b4f6f0439edbb3149577f244a2e8245b", size = 63516, upload-time = "2025-11-16T16:26:09.482Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/81/db/e655086b7f3a705df045bf0933bdd9c2f79bb3c97bfef1384598bb79a217/keyring-25.7.0-py3-none-any.whl", hash = "sha256:be4a0b195f149690c166e850609a477c532ddbfbaed96a404d4e43f8d5e2689f", size = 39160, upload-time = "2025-11-16T16:26:08.402Z" },
+]
+
+[[package]]
+name = "kharchagatha"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "defusedxml" },
+    { name = "fastapi" },
+    { name = "keyring" },
+    { name = "openpyxl" },
+    { name = "pdfplumber" },
+    { name = "python-multipart" },
+    { name = "sqlcipher3" },
+    { name = "typer" },
+    { name = "uvicorn" },
+]
+
+[package.dev-dependencies]
+app = [
+    { name = "pyinstaller" },
+    { name = "pywebview" },
+]
+dev = [
+    { name = "httpx" },
+    { name = "hypothesis" },
+    { name = "mypy" },
+    { name = "pypdf" },
+    { name = "pytest" },
+    { name = "ruff" },
+    { name = "types-openpyxl" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "defusedxml", specifier = ">=0.7.1" },
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "keyring", specifier = ">=25" },
+    { name = "openpyxl", specifier = ">=3.1" },
+    { name = "pdfplumber", specifier = ">=0.11.7" },
+    { name = "python-multipart", specifier = ">=0.0.37" },
+    { name = "sqlcipher3", specifier = ">=0.5" },
+    { name = "typer", specifier = ">=0.12" },
+    { name = "uvicorn", specifier = ">=0.30" },
+]
+
+[package.metadata.requires-dev]
+app = [
+    { name = "pyinstaller", specifier = ">=6.22" },
+    { name = "pywebview", specifier = ">=6.2" },
+]
+dev = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "hypothesis", specifier = ">=6.100" },
+    { name = "mypy", specifier = ">=1.11" },
+    { name = "pypdf", specifier = ">=5" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "ruff", specifier = ">=0.6" },
+    { name = "types-openpyxl", specifier = ">=3.1" },
 ]
 
 [[package]]

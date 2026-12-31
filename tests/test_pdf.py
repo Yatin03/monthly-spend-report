@@ -8,11 +8,11 @@ import pytest
 from pypdf import PdfReader, PdfWriter
 from typer.testing import CliRunner
 
-from billdiff import cli
-from billdiff.anonymise import anonymise_pdf, pdf_text
-from billdiff.fakepdf import write_pdf
-from billdiff.parsers import MAX_BYTES, UnsupportedFile
-from billdiff.parsers.pdf import Page, PasswordNeeded, Word, lines, read_pages
+from kharchagatha import cli
+from kharchagatha.anonymise import anonymise_pdf, pdf_text
+from kharchagatha.fakepdf import write_pdf
+from kharchagatha.parsers import MAX_BYTES, UnsupportedFile
+from kharchagatha.parsers.pdf import Page, PasswordNeeded, Word, lines, read_pages
 
 run = CliRunner()
 SECRETS = "RAHUL FICTIONAL LANTERN STREET NOWHERE ZANZIBAR PRIYANKA OKBANK MARKET".split()

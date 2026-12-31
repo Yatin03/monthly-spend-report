@@ -14,14 +14,14 @@ from fastapi.testclient import TestClient
 from openpyxl import Workbook
 from pypdf import PdfReader, PdfWriter
 
-from billdiff import service
-from billdiff.core.types import AccountKind, ParsedStatement, Period, hide_numbers
-from billdiff.fakepdf import write_pdf
-from billdiff.parsers import KindNeeded, parse_file
-from billdiff.parsers.pdf import Page, Word
-from billdiff.parsers.table import TableError
-from billdiff.store.repo import Repo
-from billdiff.web.app import create_app
+from kharchagatha import service
+from kharchagatha.core.types import AccountKind, ParsedStatement, Period, hide_numbers
+from kharchagatha.fakepdf import write_pdf
+from kharchagatha.parsers import KindNeeded, parse_file
+from kharchagatha.parsers.pdf import Page, Word
+from kharchagatha.parsers.table import TableError
+from kharchagatha.store.repo import Repo
+from kharchagatha.web.app import create_app
 
 D = Decimal
 NOV = Period(date(2026, 11, 1), date(2026, 11, 30))
@@ -348,7 +348,7 @@ def test_api_never_sends_a_number_and_asks_for_a_password(
     client = TestClient(create_app(repo, port=47831, static_dir=tmp_path), base_url=URL)
 
     def post(path: str, **body: object) -> dict[str, object]:
-        out = client.post(f"/api/import/{path}", headers={"x-billdiff": "1"}, **body)  # type: ignore[arg-type]
+        out = client.post(f"/api/import/{path}", headers={"x-kharchagatha": "1"}, **body)  # type: ignore[arg-type]
         assert out.status_code == 200, out.text
         seen.append(out.text)
         return dict(out.json())

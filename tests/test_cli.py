@@ -9,11 +9,11 @@ import pytest
 from keyring.errors import KeyringLocked
 from typer.testing import CliRunner
 
-from billdiff import cli, ledger
-from billdiff.anonymise import anonymise_file
-from billdiff.parsers import parse_file
-from billdiff.store.db import open_db
-from billdiff.store.repo import Repo
+from kharchagatha import cli, ledger
+from kharchagatha.anonymise import anonymise_file
+from kharchagatha.parsers import parse_file
+from kharchagatha.store.db import open_db
+from kharchagatha.store.repo import Repo
 
 run = CliRunner()
 STATEMENT = """Account holder,Rahul Fictional,,,
@@ -85,7 +85,7 @@ def test_import_command_reviews_then_saves(
 
 
 def test_browser_never_opens_an_address_it_may_have_saved(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Another local app on the same address once showed up instead of BillDiff."""
+    """Another local app on the same address once showed up instead of KharchaGatha."""
     opened: list[str] = []
 
     class Now:

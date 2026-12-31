@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from billdiff.core.reconcile import reconcile_bank
-from billdiff.core.types import AccountKind
-from billdiff.parsers import UnsupportedFile, parse_file
-from billdiff.parsers.table import TableError, auto_mapping, header_signature, parse_table
+from kharchagatha.core.reconcile import reconcile_bank
+from kharchagatha.core.types import AccountKind
+from kharchagatha.parsers import UnsupportedFile, parse_file
+from kharchagatha.parsers.table import TableError, auto_mapping, header_signature, parse_table
 
 FIX = Path(__file__).parent / "fixtures"
 D = Decimal

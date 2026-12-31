@@ -115,7 +115,7 @@ export function post<T>(path: string, body: unknown): Promise<T> {
   const form = body instanceof FormData;
   return api<T>(path, {
     method: "POST",
-    headers: { "x-billdiff": "1", ...(form ? {} : { "content-type": "application/json" }) },
+    headers: { "x-kharchagatha": "1", ...(form ? {} : { "content-type": "application/json" }) },
     body: form ? body : JSON.stringify(body),
   });
 }

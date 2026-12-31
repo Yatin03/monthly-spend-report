@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from billdiff import demo, service
-from billdiff.core.classify import Kind
-from billdiff.store.db import open_db
-from billdiff.store.repo import Repo
+from kharchagatha import demo, service
+from kharchagatha.core.classify import Kind
+from kharchagatha.store.db import open_db
+from kharchagatha.store.repo import Repo
 
 
 @pytest.fixture(scope="module")

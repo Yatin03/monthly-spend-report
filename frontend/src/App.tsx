@@ -124,7 +124,7 @@ function Shell({ meta, reload }: { meta: Meta; reload: () => void }) {
   const [path, name, Page] = page;
   const empty = meta.months.length === 0;
   useEffect(() => {
-    document.title = `${name} - BillDiff`;
+    document.title = `${name} - KharchaGatha`;
     document
       .querySelector("nav [aria-current=page]")
       ?.scrollIntoView({ block: "nearest", inline: "center" });
@@ -149,7 +149,7 @@ function Shell({ meta, reload }: { meta: Meta; reload: () => void }) {
         <div className="border-b border-line bg-card lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:overflow-y-auto lg:border-r lg:border-b-0">
           <a href="#/" className="flex items-center gap-2.5 px-4 pt-4 lg:px-5 lg:pt-6">
             <img src="/icon.svg" alt="" className="size-8" />
-            <span className="text-lg font-bold tracking-tight">BillDiff</span>
+            <span className="text-lg font-bold tracking-tight">KharchaGatha</span>
           </a>
           <nav
             aria-label="Pages"
@@ -256,7 +256,7 @@ function FirstRun() {
     <section className="panel py-12 sm:px-10">
       <h2 className="text-2xl">See what changed, and why</h2>
       <p className="mt-3 max-w-xl text-soft">
-        Import statements from your bank accounts and cards. With two complete months, BillDiff
+        Import statements from your bank accounts and cards. With two complete months, KharchaGatha
         shows what made your spending go up or down.
       </p>
       <a href="#/import" className="btn btn-main mt-6">
@@ -265,7 +265,7 @@ function FirstRun() {
       <p className="mt-6 max-w-xl text-sm text-soft">
         Everything stays on this computer, in an encrypted database. Your files are read once and
         not kept. To look around first, choose Sample, then Open Sample Data in the Mac app's menu bar,
-        or run <code className="whitespace-nowrap">billdiff --demo</code> in a terminal.
+        or run <code className="whitespace-nowrap">kharchagatha --demo</code> in a terminal.
       </p>
     </section>
   );

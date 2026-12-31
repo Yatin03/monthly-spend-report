@@ -2,8 +2,8 @@ from decimal import Decimal
 
 import pytest
 
-from billdiff.core.dates import DateError, parse_date
-from billdiff.core.money import MoneyError, format_inr, parse_amount
+from kharchagatha.core.dates import DateError, parse_date
+from kharchagatha.core.money import MoneyError, format_inr, parse_amount
 
 
 @pytest.mark.parametrize(

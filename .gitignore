@@ -16,7 +16,7 @@ anonymised/
 *.sqlite
 *.sqlite3
 *.sqlcipher
-*.billdiff
+*.kharchagatha
 
 # Python / tooling
 .venv/

@@ -1,5 +1,5 @@
-"""Entry point of BillDiff.app."""
+"""Entry point of KharchaGatha.app."""
 
-from billdiff.desktop import main
+from kharchagatha.desktop import main
 
 main()
