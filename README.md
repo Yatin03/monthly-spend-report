@@ -29,6 +29,12 @@ The demo has 12 fictional months across two banks and two cards. It is deleted w
 For the best result, import every account for at least two full months. BillDiff compares complete
 months only.
 
+The Overview answers three questions:
+
+- **What changed?** Compare any two months, or any two statements from the same card or account.
+- **Where did most of it go?** A chart by category or merchant.
+- **Which card paid?** A chart by card and account. Every payment in the app also shows its card.
+
 ## Supported formats
 
 | Format | Status |
