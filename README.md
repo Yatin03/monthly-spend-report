@@ -11,11 +11,19 @@ each transaction.
 You need macOS and [uv](https://docs.astral.sh/uv/). From a copy of this repository:
 
 ```sh
+packaging/build-app.sh --install
+```
+
+Then open **BillDiff** from Applications. To look around first, choose **Sample > Open Sample
+Data** in the menu bar. It has 12 fictional months across two banks and two cards, kept in memory
+only.
+
+If you prefer a terminal and your own browser:
+
+```sh
 uv tool install .
 billdiff --demo
 ```
-
-The demo has 12 fictional months across two banks and two cards. It is deleted when you stop it.
 
 ## Use it
 
@@ -29,10 +37,16 @@ The demo has 12 fictional months across two banks and two cards. It is deleted w
 For the best result, import every account for at least two full months. BillDiff compares complete
 months only.
 
-The Overview answers three questions:
+Add as many statement files at once as you like. For several months of one account, fill in its
+details once and choose **Use this account for every file**.
+
+The Overview answers four questions:
 
 - **What changed?** Compare any two months, or any two statements from the same card or account.
 - **Where did most of it go?** A chart by category or merchant.
+- **What am I paying quietly?** Subscriptions and their price rises, card and bank fees, and hidden
+  charges such as GST on fees, forex markup, surcharges and convenience fees. Only charges printed
+  on a statement can be found. A cost mixed into a price or an exchange rate cannot.
 - **Which card paid?** A chart by card and account. Every payment in the app also shows its card.
 
 ## Supported formats
@@ -61,7 +75,7 @@ importing to check the statement and see what you owe.
 ## Privacy
 
 - Everything runs on your Mac. There is no telemetry and there are no external requests.
-- The dashboard listens on 127.0.0.1 only and refuses requests from other websites.
+- The app and the command line share one database. The dashboard listens on 127.0.0.1 only and refuses requests from other websites.
 - The database is encrypted with SQLCipher. Its key is in your macOS Keychain. If you lose that
   key, the data cannot be recovered.
 - Statement files are read once and not kept.
@@ -75,6 +89,8 @@ rebuilt from its words and their positions only. Pictures, barcodes, QR codes, l
 details are left out. If the PDF is locked, you are asked for its password, which is not stored.
 
 ## Add a bank
+
+Bank wording for fees lives in `src/billdiff/core/fees.py`; add yours if one is missed.
 
 CSV and Excel need no code. If the columns are not recognised, map them on the Import screen. To
 make a layout work for everyone, add its column names to `_KEYWORDS` in
