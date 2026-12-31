@@ -1,14 +1,43 @@
-# Monthly Spend Report
+<p align="center">
+  <img src="frontend/public/icon.svg" alt="Monthly Spend Report logo" width="96" height="96">
+</p>
 
-See where your money goes, what changed since last month, and why. Monthly Spend Report reads your bank and
-credit card statements on your own Mac and explains the difference between two months, down to
-each transaction.
+<h1 align="center">Monthly Spend Report</h1>
+
+<p align="center">
+  See where your money goes, what changed since last month, and why.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Yatin03/monthly-spend-report/actions/workflows/ci.yml"><img src="https://github.com/Yatin03/monthly-spend-report/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://github.com/Yatin03/monthly-spend-report/releases"><img src="https://img.shields.io/github/v/release/Yatin03/monthly-spend-report" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-17363f" alt="MIT licence"></a>
+  <img src="https://img.shields.io/badge/macOS-13%2B-17363f" alt="macOS 13 or newer">
+</p>
+
+Monthly Spend Report reads your bank and credit card statements on your own Mac and explains the
+difference between two months, down to each transaction.
 
 ![The Monthly Spend Report overview with fictional data](docs/demo.png)
 
-## Try it
+## Install
 
-You need macOS and [uv](https://docs.astral.sh/uv/). In a terminal:
+You need a Mac with Apple silicon and macOS 13 or newer. With [Homebrew](https://brew.sh):
+
+```sh
+brew tap Yatin03/monthly-spend-report https://github.com/Yatin03/monthly-spend-report
+brew install --cask Yatin03/monthly-spend-report/monthly-spend-report
+```
+
+Or download `Monthly-Spend-Report.zip` from the
+[latest release](https://github.com/Yatin03/monthly-spend-report/releases/latest), open it and move
+the app to Applications.
+
+The app is not signed with an Apple developer account, so macOS blocks it the first time. Try to
+open it once, then choose **Open Anyway** in **System Settings > Privacy & Security**.
+
+To build it yourself instead, you need [uv](https://docs.astral.sh/uv/). macOS does not block an app
+you built on the same Mac:
 
 ```sh
 git clone https://github.com/Yatin03/monthly-spend-report.git

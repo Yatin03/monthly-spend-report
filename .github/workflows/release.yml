@@ -1,0 +1,33 @@
+# To release: set the version in pyproject.toml, run `uv lock`, push, wait for CI, then push the
+# tag, such as v0.2.0. This makes a draft. Try its download, write the notes, publish it, then put
+# the new version and sha256 in Casks/monthly-spend-report.rb.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    runs-on: macos-15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: The tag matches the version
+        run: test "$GITHUB_REF_NAME" = "v$(uv version --short)"
+      - run: uv sync --locked
+      - run: uv run pytest -q
+      - run: packaging/build-app.sh
+      - run: uv build --wheel
+      - run: ditto -c -k --keepParent "dist/Monthly Spend Report.app" dist/Monthly-Spend-Report.zip
+      - run: shasum -a 256 dist/*.zip dist/*.whl
+      - name: Draft the release
+        run: >-
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag
+          --title "Monthly Spend Report $GITHUB_REF_NAME" --notes "Draft"
+          dist/Monthly-Spend-Report.zip dist/*.whl
