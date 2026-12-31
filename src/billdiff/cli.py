@@ -17,11 +17,12 @@ import typer
 import uvicorn
 
 from billdiff import service
-from billdiff.anonymise import AnonymiseError, anonymise_file
+from billdiff.anonymise import AnonymiseError, anonymise_file, anonymise_pdf, pdf_text
 from billdiff.core.money import MoneyError, format_inr, parse_amount
 from billdiff.core.types import AccountKind, Period
 from billdiff.demo import load_demo
-from billdiff.parsers import MAX_BYTES, UnsupportedFile
+from billdiff.parsers import MAX_BYTES, UnsupportedFile, is_pdf
+from billdiff.parsers.pdf import PasswordNeeded
 from billdiff.parsers.table import TableError
 from billdiff.store.db import WrongKeyError, get_or_create_key, open_db
 from billdiff.store.repo import Repo
@@ -212,21 +213,39 @@ def anonymise(
     file: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
 ) -> None:
     """Replace every personal value in a statement with fake ones. Shows all of it before saving."""
+    data = file.read_bytes()
     try:
-        fake = anonymise_file(file.name, file.read_bytes())
+        if is_pdf(data):
+            fake, ending = _anonymise_locked_pdf(data), "pdf"
+            shown = pdf_text(fake)  # read back, so this is what the new file really holds
+        else:
+            shown, ending = anonymise_file(file.name, data), "csv"
+            fake = shown.encode()
     except (AnonymiseError, UnsupportedFile, TableError) as exc:
         typer.echo(f"Cannot anonymise this file: {exc}", err=True)
         raise typer.Exit(1) from None
-    typer.echo(fake)
+    typer.echo(shown)
     typer.echo("Check every line above, including the column headings, before you share this.")
     # The original file name can hold a name or account number, so it is not reused.
-    target = Path.cwd() / "statement.anonymised.csv"
+    target = Path.cwd() / f"statement.anonymised.{ending}"
     if target.exists():
         typer.echo(f"{target} already exists. Move it first.", err=True)
         raise typer.Exit(1)
     if typer.confirm(f"Save to {target}?"):
-        target.write_text(fake, encoding="utf-8")
+        target.write_bytes(fake)
         typer.echo("Saved.")
+
+
+def _anonymise_locked_pdf(data: bytes) -> bytes:
+    """Asks for the password only if there is one. It is kept in memory and nowhere else."""
+    password = ""
+    while True:
+        try:
+            return anonymise_pdf(data, password)
+        except PasswordNeeded:
+            if password:
+                typer.echo("That password does not open this PDF. Ctrl+C to stop.", err=True)
+            password = typer.prompt("PDF password", hide_input=True)
 
 
 if __name__ == "__main__":

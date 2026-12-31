@@ -17,6 +17,10 @@ class UnsupportedFile(ValueError):
     """Not a file type or layout BillDiff can read yet."""
 
 
+def is_pdf(data: bytes) -> bool:
+    return b"%PDF-" in data[:1024]
+
+
 def decode_text(data: bytes) -> str:
     if b"\x00" in data[:4096]:
         raise UnsupportedFile("this looks like a binary file, not CSV text")
@@ -50,8 +54,8 @@ def read_rows(filename: str, data: bytes) -> list[list[str]]:
     if len(data) > MAX_BYTES:
         raise UnsupportedFile("file is larger than 10 MB")
     name = filename.lower()
-    if data[:4] == b"%PDF":
-        raise UnsupportedFile("PDF statements are added bank by bank, after the CSV and Excel step")
+    if is_pdf(data):
+        raise UnsupportedFile("PDF statements cannot be imported yet")
     if name.endswith(".xlsx"):
         return excel_rows(data, MAX_ROWS)
     if name.endswith((".csv", ".txt")):

@@ -42,7 +42,7 @@ The Overview answers three questions:
 | CSV and TXT from any bank | Supported. Unusual columns can be mapped once and are remembered |
 | Excel `.xlsx` from any bank | Supported, first sheet only |
 | Excel `.xls` | Not supported. Save it as `.xlsx` or CSV |
-| PDF | Not supported yet. Parsers will be added one bank at a time |
+| PDF | Cannot be imported yet. `billdiff anonymise` reads text PDFs, including locked ones |
 
 Card exports rarely include the total due. Type the previous due, total due and due date while
 importing to check the statement and see what you owe.
@@ -70,7 +70,9 @@ importing to check the statement and see what you owe.
 - Logs hold counts only.
 - An exported CSV is not encrypted. Look after it.
 
-`billdiff anonymise` shows the whole result before saving. Read it before you share it.
+`billdiff anonymise` shows the whole result before saving. Read it before you share it. A PDF is
+rebuilt from its words and their positions only. Pictures, barcodes, QR codes, links and document
+details are left out. If the PDF is locked, you are asked for its password, which is not stored.
 
 ## Add a bank
 
