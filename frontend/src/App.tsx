@@ -162,7 +162,7 @@ function Shell({ meta, reload }: { meta: Meta; reload: () => void }) {
   }, [name]);
 
   // Pages with their own working state are not remounted when data changes.
-  const key = ["import", "transactions", "checks", "label"].includes(path) ? path : `${path}-${version}`;
+  const key = ["import", "transactions", "checks", "label", "settings"].includes(path) ? path : `${path}-${version}`;
 
   return (
     <AppContext value={state}>

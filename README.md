@@ -57,6 +57,9 @@ Common Indian merchants are recognised by name. Anything else stays Uncategorise
 category in Label payments, which lists them by name with the biggest first. Your own choices always
 come first.
 
+Imported something wrong? **Settings, Reset a month** deletes one month's transactions and lists the
+statements to import again. Days of those statements in other months are kept.
+
 ## Supported formats
 
 | Format | Status |

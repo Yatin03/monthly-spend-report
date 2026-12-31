@@ -342,3 +342,17 @@ def test_label_screen_matches_the_spending_it_covers(client: TestClient) -> None
     assert client.get("/api/label").json() == []
     assert client.post("/api/label/undo", json=done, headers=WRITE).json() == {"changed": 1}
     assert client.get("/api/label").json() == [group]
+
+
+def test_reset_month_needs_a_real_request_and_reports_what_went(client: TestClient) -> None:
+    token = upload(client, BANK).json()["token"]
+    client.post("/api/import/commit", json={"tokens": [token]}, headers=WRITE)
+    url = "/api/months/2026-11/reset"
+    plan = client.get(url).json()
+    assert (plan["transactions"], plan["emptied"]) == (4, ["Demo Bank A"])
+    assert client.post(url, json={}).status_code == 403
+    assert client.post("/api/months/nonsense/reset", json={}, headers=WRITE).status_code == 400
+    assert len(client.get("/api/transactions").json()["rows"]) == 4
+    assert client.post(url, json={}, headers=WRITE).json() == plan
+    assert client.get("/api/meta").json()["months"] == []
+    assert client.get("/api/transactions").json()["rows"] == []

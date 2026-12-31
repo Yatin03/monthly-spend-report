@@ -440,6 +440,33 @@ def create_app(
             repo.delete_rule(body.get("pattern", ""))
         return {"ok": True}
 
+    def reset_plan(found: service.MonthReset) -> dict[str, Any]:
+        names = {a.id: service.account_name(a) for a in repo.accounts()}
+        names |= {a.id: service.account_name(a) for a in found.emptied}
+        return {
+            "transactions": len(found.rows),
+            "by_hand": found.by_hand,
+            "statements": [
+                {
+                    "account": names[s.account_id],
+                    "start": s.period.start.isoformat(),
+                    "end": s.period.end.isoformat(),
+                }
+                for s in found.statements
+            ],
+            "emptied": [names[a.id] for a in found.emptied],
+        }
+
+    @app.get("/api/months/{month}/reset")
+    async def month_reset(month: str) -> dict[str, Any]:
+        return reset_plan(service.month_reset(repo, *_month(month)))
+
+    @app.post("/api/months/{month}/reset")
+    async def reset_month(month: str) -> dict[str, Any]:
+        done = service.reset_month(repo, *_month(month))
+        log.info("one month reset")
+        return reset_plan(done)
+
     @app.post("/api/data/delete")
     async def delete_data(body: DeleteBody) -> dict[str, bool]:
         if body.confirm != DELETE_PHRASE:

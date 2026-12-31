@@ -279,3 +279,115 @@ def test_undo_brings_back_an_older_rule_and_keeps_later_choices(repo: Repo) -> N
     assert service.undo_label(repo, set(ids), "Books", replaced) == 1
     assert (_labels(repo)[1], _labels(repo)[2]) == ("Uncategorised", "Study")
     assert repo.user_rules() == [("LANTERN BOOKS", "Gifts")]
+
+
+BANK_NOV = (
+    "Date,Narration,Amount\n02/11/2026,LANTERN CLUB 1,-75.00\n"
+    "29/11/2026,CC PAYMENT NEFT,-500.00\n30/11/2026,LANTERN BOOKS 5,-60.00\n"
+)
+CARD_NOV = (
+    "Date,Description,Amount,Dr/Cr\n26/10/2026,LANTERN BOOKS 1,100.00,Dr\n"
+    "26/10/2026,LANTERN BOOKS 1,100.00,Dr\n03/11/2026,SWIGGY 2,200.00,Dr\n"
+    "03/11/2026,SWIGGY 2,200.00,Dr\n24/11/2026,LANTERN BOOKS 3,300.00,Dr\n"
+)
+CARD_DEC = (
+    "Date,Description,Amount,Dr/Cr\n20/11/2026,LATE POSTED 9,40.00,Dr\n"
+    "25/11/2026,SWIGGY 4,50.00,Dr\n01/12/2026,PAYMENT RECEIVED,500.00,Cr\n"
+    "20/12/2026,LANTERN BOOKS 6,70.00,Dr\n"
+)
+FILES = [
+    (BANK_NOV, "bank", "1234", Period(date(2026, 11, 1), date(2026, 11, 30))),
+    (CARD_NOV, "card", "9876", Period(date(2026, 10, 25), date(2026, 11, 24))),
+    (CARD_DEC, "card", "9876", Period(date(2026, 11, 25), date(2026, 12, 24))),
+]
+
+
+def _save_all(repo: Repo) -> None:
+    for text, kind, last4, period in FILES:
+        r = service.review_import(
+            repo,
+            filename="a.csv",
+            data=text.encode(),
+            account_kind=AccountKind(kind),
+            account_label=f"Demo {kind}",
+            last4=last4,
+            period=period,
+        )
+        service.save_review(repo, r)
+
+
+def _content(repo: Repo) -> list[tuple[str, date, str, Decimal, str, bool]]:
+    names = {str(a.id): a.label for a in repo.accounts()}
+    return sorted(
+        (names[t.account], t.txn_date, t.description, t.amount, t.category, bool(t.transfer_group))
+        for t in repo.ledger()
+    )
+
+
+def _periods(repo: Repo) -> list[tuple[Period, bool]]:
+    return sorted(
+        ((s.period, s.reconciliation.verified) for s in repo.statements()),
+        key=lambda x: (x[0].start, x[0].end),
+    )
+
+
+@pytest.mark.parametrize("months", [[11], [10], [12], [11, 10], [10, 11, 12], [12, 11, 11]])
+def test_a_reset_month_comes_back_exactly_when_imported_again(
+    repo: Repo, months: list[int]
+) -> None:
+    _save_all(repo)
+    content, periods = _content(repo), _periods(repo)
+    assert any(linked for *_, linked in content)
+    for month in months:
+        service.reset_month(repo, 2026, month)
+        assert not [t for t in repo.ledger() if t.txn_date.month == month]
+    assert _content(repo) != content
+    _save_all(repo)
+    assert _content(repo) == content and _periods(repo) == periods
+
+
+def test_reset_keeps_the_other_days_and_says_what_goes(repo: Repo) -> None:
+    _save_all(repo)
+    first = next(t.id or 0 for t in repo.ledger() if t.description.startswith("SWIGGY 2"))
+    service.set_note(repo, first, "team lunch")
+    before = _content(repo)
+    plan = service.month_reset(repo, 2026, 11)
+    assert _content(repo) == before  # looking changes nothing
+    assert (len(plan.rows), plan.by_hand, len(plan.statements)) == (8, 1, 3)
+    assert [a.kind for a in plan.emptied] == [AccountKind.BANK]
+
+    service.reset_month(repo, 2026, 11)
+    kept = [(t.txn_date.month, t.amount) for t in repo.ledger()]
+    assert kept == [(10, D("-100")), (10, D("-100")), (12, D("500")), (12, D("-70"))]
+    assert all(t.transfer_group is None for t in repo.ledger())
+    assert _periods(repo) == [
+        (Period(date(2026, 10, 25), date(2026, 10, 31)), False),
+        (Period(date(2026, 12, 1), date(2026, 12, 24)), False),
+    ]
+    assert [a.kind for a in repo.accounts()] == [AccountKind.CARD]
+
+
+def test_reset_inside_one_long_statement_keeps_both_ends(repo: Repo) -> None:
+    text = "Date,Narration,Amount\n" + "".join(
+        f"15/{m}/2026,LANTERN {name},-{m}.00\n" for m, name in ((10, "A"), (11, "B"), (12, "C"))
+    )
+    whole = Period(date(2026, 10, 10), date(2026, 12, 20))
+
+    def save() -> None:
+        r = service.review_import(
+            repo,
+            filename="a.csv",
+            data=text.encode(),
+            account_kind=AccountKind.BANK,
+            period=whole,
+        )
+        assert service.save_review(repo, r) is not None
+
+    save()
+    service.reset_month(repo, 2026, 11)
+    assert [t.txn_date.month for t in repo.ledger()] == [10, 12]
+    service.reset_month(repo, 2026, 10)  # must not take December, which is its own part now
+    assert [t.txn_date.month for t in repo.ledger()] == [12]
+    save()
+    assert [t.txn_date.month for t in repo.ledger()] == [10, 11, 12]
+    assert [s.period for s in repo.statements()] == [whole]

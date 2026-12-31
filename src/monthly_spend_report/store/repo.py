@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -76,6 +77,9 @@ class Repo:
             "UPDATE accounts SET label = ?, last4 = ? WHERE id = ?", (label, last4, account_id)
         )
 
+    def delete_account(self, account_id: int) -> None:
+        self.conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
+
     def accounts(self) -> list[Account]:
         """Labels are made unique and free of numbers here, so every screen can use them as is."""
         rows = self.conn.execute(
@@ -144,7 +148,62 @@ class Repo:
             for r in rows
         ]
 
+    def cut_statement(self, statement_id: int, kept: list[Period]) -> None:
+        """Keep only these parts, as statements that can no longer be checked.
+
+        The file is forgotten, so it can be imported again.
+        """
+        ids = [statement_id]
+        for _ in kept[1:]:
+            cur = self.conn.execute(
+                """INSERT INTO statements(account_id, period_start, period_end, file_hash)
+                   SELECT account_id, period_start, period_end, ? FROM statements WHERE id = ?""",
+                (f"cut:{secrets.token_hex(16)}", statement_id),
+            )
+            ids.append(int(cur.lastrowid or 0))
+        if not kept:
+            self.conn.execute("DELETE FROM statements WHERE id = ?", (statement_id,))
+        for own, period in zip(ids, kept, strict=False):
+            start, end = period.start.isoformat(), period.end.isoformat()
+            self.conn.execute(
+                """UPDATE statements SET period_start = ?, period_end = ?, file_hash = ?,
+                       expected = '0.00', stated = NULL, total_due = NULL, due_date = NULL,
+                       reason = 'part of it was reset, so import its file again' WHERE id = ?""",
+                (start, end, f"cut:{secrets.token_hex(16)}", own),
+            )
+            self.conn.execute(
+                """UPDATE transactions SET statement_id = ?
+                   WHERE statement_id = ? AND txn_date BETWEEN ? AND ?""",
+                (own, statement_id, start, end),
+            )
+
+    def absorb_cuts(self, statement_id: int) -> None:
+        """A statement imported again takes over the parts of it that a reset left behind."""
+        parts = """SELECT c.id FROM statements c JOIN statements s ON s.id = ?
+                   WHERE c.account_id = s.account_id AND c.file_hash LIKE 'cut:%'
+                     AND c.period_start >= s.period_start AND c.period_end <= s.period_end"""
+        for (part,) in self.conn.execute(parts, (statement_id,)).fetchall():
+            self.conn.execute(
+                "UPDATE transactions SET statement_id = ? WHERE statement_id = ?",
+                (statement_id, part),
+            )
+            self.conn.execute("DELETE FROM statements WHERE id = ?", (part,))
+
     # --- transactions ------------------------------------------------------------
+    def statement_of(self) -> dict[int, int]:
+        """The statement each transaction was saved with."""
+        rows = self.conn.execute("SELECT id, statement_id FROM transactions").fetchall()
+        return {int(r[0]): int(r[1]) for r in rows}
+
+    def delete_transactions(self, txn_ids: list[int]) -> None:
+        """Also frees the other half of a transfer, so it can be matched again."""
+        self.conn.executemany("DELETE FROM transactions WHERE id = ?", [(i,) for i in txn_ids])
+        self.conn.execute(
+            """UPDATE transactions SET transfer_group = NULL WHERE transfer_group IN (
+                   SELECT transfer_group FROM transactions WHERE transfer_group IS NOT NULL
+                   GROUP BY transfer_group HAVING count(*) = 1)"""
+        )
+
     def add_transactions(
         self, account_id: int, statement_id: int, txns: list[Txn], categories: list[str]
     ) -> None:

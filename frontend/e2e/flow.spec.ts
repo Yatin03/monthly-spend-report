@@ -220,6 +220,19 @@ test("from what changed, to its transactions, to importing and correcting", asyn
   await expect(heading).toContainText("2 payments without a category, ₹1,330.50 in total");
   await expect(page.getByLabel("Category for LANTERN VENTURES").locator("option")).toContainText(["Tea"]);
 
+  // Reset one month: it says what goes, asks twice, and leaves the other months alone.
+  await page.getByRole("link", { name: "Settings" }).click();
+  const reset = page.getByRole("region", { name: "Reset a month" });
+  await reset.getByLabel("Month to reset").selectOption("2027-02");
+  await expect(reset).toContainText("3 transactions will be deleted.");
+  await reset.getByRole("button", { name: "Reset Feb 2027" }).click();
+  await reset.getByRole("button", { name: "Keep it" }).click();
+  await reset.getByRole("button", { name: "Reset Feb 2027" }).click();
+  await reset.getByRole("button", { name: "Yes, delete Feb 2027" }).click();
+  await expect(reset).toContainText("Feb 2027 is reset. 3 transactions were deleted.");
+  await expect(reset.getByLabel("Month to reset").locator("option").nth(1)).toHaveText("Jan 2027");
+  await expect(page.getByText("LANTERN TEA is Tea")).toBeVisible();
+
   expect(outside).toEqual([]);
   expect(problems).toEqual([]);
 });

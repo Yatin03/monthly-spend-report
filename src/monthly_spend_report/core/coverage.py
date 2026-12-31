@@ -22,6 +22,17 @@ def month_period(year: int, month: int) -> Period:
     return Period(date(year, month, 1), date(year, month, last))
 
 
+def without(period: Period, gone: Period) -> list[Period]:
+    """The parts of a period before and after the days that are gone."""
+    day = timedelta(days=1)
+    out = []
+    if period.start < gone.start:
+        out.append(Period(period.start, min(period.end, gone.start - day)))
+    if period.end > gone.end:
+        out.append(Period(max(period.start, gone.end + day), period.end))
+    return out
+
+
 def covers(periods: list[Period], target: Period) -> bool:
     """True when the periods together leave no gap in target (card cycles rarely match months)."""
     next_day = target.start

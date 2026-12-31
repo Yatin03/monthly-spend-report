@@ -1,9 +1,9 @@
 import { Check, CircleDashed, Download, Minus, TriangleAlert } from "lucide-react";
 import { useDeferredValue, useState, type FormEvent } from "react";
-import { post, queryString, useApi, type Found } from "../api";
-import { monthName } from "../money";
+import { post, queryString, useApi, type Found, type MonthReset } from "../api";
+import { monthName, periodName } from "../money";
 import { TransactionList } from "../Transactions";
-import { Amount, Loading, useApp } from "../ui";
+import { AccountName, Amount, Loading, useApp } from "../ui";
 
 export function TransactionsPage() {
   const { meta } = useApp();
@@ -220,6 +220,7 @@ export function SettingsPage() {
           ))}
         </ul>
       </section>
+      <ResetMonth />
       <section className="panel">
         <h2>Delete all data</h2>
         <p className="mt-1 text-sm text-soft">
@@ -246,6 +247,142 @@ export function SettingsPage() {
           </p>
         )}
       </section>
+    </div>
+  );
+}
+
+function ResetMonth() {
+  const { meta } = useApp();
+  const [month, setMonth] = useState("");
+  const [done, setDone] = useState<{ month: string; plan: MonthReset }>();
+  return (
+    <section className="panel" aria-labelledby="reset-h">
+      <h2 id="reset-h">Reset a month</h2>
+      <p className="mt-1 max-w-2xl text-sm text-soft">
+        Deletes one month's transactions from every account, so you can import it again. Your category
+        rules and other months stay.
+      </p>
+      <label className="mt-4 block w-full sm:w-64">
+        <span className="label">Month to reset</span>
+        <select
+          className="field"
+          value={month}
+          onChange={(e) => {
+            setMonth(e.target.value);
+            setDone(undefined);
+          }}
+        >
+          <option value="">Choose a month</option>
+          {[...meta.months].reverse().map((m) => (
+            <option key={m} value={m}>
+              {monthName(m)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {month && (
+        <ResetPlan
+          key={month}
+          month={month}
+          onDone={(plan) => {
+            setDone({ month, plan });
+            setMonth("");
+          }}
+        />
+      )}
+      <div role="status">
+        {done && (
+          <div className="mt-4 rounded-lg bg-sunk p-4 text-sm">
+            <p className="font-semibold">
+              {monthName(done.month)} is reset. {done.plan.transactions} transactions were deleted.
+            </p>
+            <p className="mt-2">
+              To bring it back,{" "}
+              <a href="#/import" className="link">
+                import these statements
+              </a>{" "}
+              again:
+            </p>
+            <StatementList plan={done.plan} />
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+const StatementList = ({ plan }: { plan: MonthReset }) => (
+  <ul className="mt-2 space-y-1">
+    {plan.statements.map((s, i) => (
+      <li key={i} className="flex flex-wrap gap-x-2">
+        <AccountName name={s.account} /> {periodName(s.start, s.end)}
+      </li>
+    ))}
+  </ul>
+);
+
+function ResetPlan({ month, onDone }: { month: string; onDone: (plan: MonthReset) => void }) {
+  const { refresh } = useApp();
+  const path = `months/${month}/reset`;
+  const { data: plan, error } = useApi<MonthReset>(path);
+  const [sure, setSure] = useState(false);
+  const [problem, setProblem] = useState("");
+  if (!plan) return <Loading error={error} />;
+  if (plan.statements.length === 0)
+    return <p className="mt-4 text-sm">There is nothing saved for {monthName(month)}.</p>;
+
+  async function reset() {
+    try {
+      onDone(await post<MonthReset>(path, {}));
+      refresh();
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+  }
+
+  return (
+    <div className="mt-4 rounded-lg bg-sunk p-4 text-sm">
+      <p className="font-semibold">
+        {plan.transactions} {plan.transactions === 1 ? "transaction" : "transactions"} will be deleted.
+      </p>
+      {plan.by_hand > 0 && (
+        <p className="mt-1">
+          {plan.by_hand} of them {plan.by_hand === 1 ? "has" : "have"} a note, a split or a category you
+          set by hand. Importing again does not bring those back.
+        </p>
+      )}
+      {plan.emptied.length > 0 && (
+        <p className="mt-1">
+          Nothing else is saved for {plan.emptied.join(" and ")}, so{" "}
+          {plan.emptied.length === 1 ? "that account goes" : "those accounts go"} too.
+        </p>
+      )}
+      <p className="mt-3">
+        These statements include {monthName(month)}. Import their files again to bring it back. Until
+        then, their other days stay but show as not verified.
+      </p>
+      <StatementList plan={plan} />
+      <div className="mt-4 flex flex-wrap gap-2">
+        {sure ? (
+          <>
+            <button type="button" autoFocus className="btn" onClick={() => setSure(false)}>
+              Keep it
+            </button>
+            <button type="button" className="btn border-warn text-warn" onClick={reset}>
+              Yes, delete {monthName(month)}
+            </button>
+          </>
+        ) : (
+          <button type="button" className="btn" onClick={() => setSure(true)}>
+            Reset {monthName(month)}
+          </button>
+        )}
+      </div>
+      {problem && (
+        <p role="alert" className="mt-3 font-medium text-warn">
+          {problem}
+        </p>
+      )}
     </div>
   );
 }

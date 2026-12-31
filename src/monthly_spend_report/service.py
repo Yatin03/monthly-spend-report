@@ -27,6 +27,7 @@ from monthly_spend_report.core.coverage import (
     coverage_for_month,
     covers,
     month_period,
+    without,
 )
 from monthly_spend_report.core.dedupe import rows_to_add
 from monthly_spend_report.core.fees import FEE_TYPES, FeeType, fee_type
@@ -221,6 +222,7 @@ def save_review(repo: Repo, review: ImportReview) -> int | None:
             review.totals.total_due,
             review.totals.due_date,
         )
+        repo.absorb_cuts(statement_id)
         category_rules = _category_rules(repo)
         categories = [categorise(t.description, category_rules) for t in new_rows]
         repo.add_transactions(account_id, statement_id, new_rows, categories)
@@ -823,3 +825,64 @@ def split(repo: Repo, txn_id: int, parts: list[tuple[str, Decimal]]) -> None:
     sign = -1 if row.txn.amount < 0 else 1
     with repo.atomic():
         repo.set_splits(txn_id, [(c, sign * a) for c, a in parts])
+
+
+# --- resetting a month ---------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class MonthReset:
+    """What a reset removes, and the statements to import again to get it back."""
+
+    rows: list[LedgerRow]
+    by_hand: int  # rows with a note, a split or a label that an import does not bring back
+    statements: list[StoredStatement]
+    emptied: list[Account]  # accounts with nothing else in them
+
+
+def month_reset(repo: Repo, year: int, month: int) -> MonthReset:
+    """Works out a reset without changing anything.
+
+    A statement can hold a few purchases dated outside its own period. When it has to be imported
+    again, those go too, because the import would add them a second time.
+    """
+    target, when = month_period(year, month), f"{year}-{month:02d}"
+    source = repo.statement_of()
+    stored = {s.id: s for s in repo.statements()}
+    ledger = ledger_rows(repo)
+    touched = {s.id for s in stored.values() if s.period.intersect(target)}
+    touched |= {source[r.id] for r in ledger if r.month == when}
+
+    def goes(r: LedgerRow) -> bool:
+        own = stored[source[r.id]]
+        inside = own.period.start <= r.txn.txn_date <= own.period.end
+        return r.month == when or (own.id in touched and not inside)
+
+    rows = [r for r in ledger if goes(r)]
+    own_rules = _category_rules(repo)
+    by_hand = [
+        r
+        for r in rows
+        if r.txn.note
+        or len(r.parts) > 1
+        or r.txn.category != categorise(r.txn.description, own_rules)
+    ]
+    left = {s.account_id for s in stored.values() if without(s.period, target)}
+    return MonthReset(
+        rows,
+        len(by_hand),
+        [s for s in stored.values() if s.id in touched],
+        [a for a in repo.accounts() if a.id not in left],
+    )
+
+
+def reset_month(repo: Repo, year: int, month: int) -> MonthReset:
+    """Remove one month. The other days of its statements stay as they are."""
+    plan = month_reset(repo, year, month)
+    with repo.atomic():
+        repo.delete_transactions([r.id for r in plan.rows])
+        for s in plan.statements:
+            repo.cut_statement(s.id, without(s.period, month_period(year, month)))
+        for a in plan.emptied:
+            repo.delete_account(a.id)
+    return plan
