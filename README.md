@@ -8,9 +8,11 @@ each transaction.
 
 ## Try it
 
-You need macOS and [uv](https://docs.astral.sh/uv/). From a copy of this repository:
+You need macOS and [uv](https://docs.astral.sh/uv/). In a terminal:
 
 ```sh
+git clone https://github.com/Yatin03/monthly-spend-report.git
+cd monthly-spend-report
 packaging/build-app.sh --install
 ```
 
