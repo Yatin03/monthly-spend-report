@@ -293,3 +293,22 @@ def test_one_account_can_be_complete_when_another_is_missing(client: TestClient)
 def test_an_unknown_account_is_an_error_not_a_zero(full: TestClient, path: str) -> None:
     query = {"month": "2026-12", "account": "Nowhere Bank"}
     assert full.get(f"/api/{path}", params=query).status_code == 404
+
+
+@pytest.mark.parametrize("account", ["", "Demo Bank A", "Demo Card B"])
+def test_every_flow_adds_up_and_opens_its_transactions(full: TestClient, account: str) -> None:
+    query = {"month": "2026-12", "account": account}
+    top = full.get("/api/overview", params=query).json()
+    flows = full.get("/api/flows", params=query).json()
+
+    def total(links: list[dict[str, Any]]) -> Decimal:
+        return sum((Decimal(f["amount"]) for f in links), Decimal(0))
+
+    for name in ("accounts", "merchants"):
+        assert total(flows[name] + flows[f"{name}_refunded"]) == Decimal(top["spending"])
+    into = [f for f in flows["in_out"] if f["target"] == "2026-12"]
+    out = [f for f in flows["in_out"] if f["source"] == "2026-12"]
+    assert into and total(into) == total(out)
+    for f in [f for links in flows.values() for f in links if f["query"]]:
+        behind = full.get("/api/transactions", params={"account": account, **f["query"]}).json()
+        assert abs(Decimal(behind["total"])) == abs(Decimal(f["amount"])), f

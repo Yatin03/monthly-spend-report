@@ -177,3 +177,36 @@ export function Dialog({
     </dialog>
   );
 }
+
+export function Choice<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: [T, string][];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <fieldset className="mr-3 mb-4 inline-flex max-w-full flex-wrap gap-1 rounded-lg bg-sunk p-1 text-sm">
+      <legend className="sr-only">{label}</legend>
+      {options.map(([key, text]) => (
+        <label
+          key={key}
+          className="flex min-h-8 cursor-pointer items-center rounded-md border border-transparent px-3 text-soft hover:text-ink has-checked:border-line has-checked:bg-card has-checked:font-semibold has-checked:text-ink has-focus-visible:outline-2 has-focus-visible:outline-accent"
+        >
+          <input
+            type="radio"
+            name={label}
+            checked={value === key}
+            onChange={() => onChange(key)}
+            className="sr-only"
+          />
+          {text}
+        </label>
+      ))}
+    </fieldset>
+  );
+}

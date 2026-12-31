@@ -14,6 +14,7 @@ import {
   type Charge,
   type ChargeGroup,
   type Charges,
+  type Flows,
   type Item,
   type Overview,
   type Query,
@@ -21,7 +22,18 @@ import {
   type Txn,
 } from "../api";
 import { TransactionList } from "../Transactions";
-import { AccountName, Amount, Direction, Drill, Loading, Notice, Status, useApp } from "../ui";
+import { coloursFor, Dot, FlowPanel, Pie } from "../Charts";
+import {
+  AccountName,
+  Amount,
+  Choice,
+  Direction,
+  Drill,
+  Loading,
+  Notice,
+  Status,
+  useApp,
+} from "../ui";
 import { Waterfall, type Side } from "../Waterfall";
 import { dayName, format, fromPaise, monthName, periodName, share, toPaise } from "../money";
 
@@ -229,8 +241,9 @@ export function OverviewPage() {
   const { data, error } = useApi<Overview>(`overview?${query}`, true);
   const spending = useApi<Record<Group, Item[]>>(`spending?${query}`, true);
   const charges = useApi<Charges>(`charges?${query}`, true);
-  if (!data || !spending.data || !charges.data)
-    return <Loading error={error ?? spending.error ?? charges.error} />;
+  const flows = useApi<Flows>(`flows?${query}`, true);
+  if (!data || !spending.data || !charges.data || !flows.data)
+    return <Loading error={error ?? spending.error ?? charges.error ?? flows.error} />;
   return (
     <div className="space-y-5">
       {!data.complete && (
@@ -240,6 +253,7 @@ export function OverviewPage() {
       )}
       <Figures data={data} bank={bank} />
       <Trend items={spending.data.month} />
+      <FlowPanel data={flows.data} categories={spending.data.category} />
       <CallOuts data={charges.data} />
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
         <section className="panel" aria-label="What changed">
@@ -253,7 +267,7 @@ export function OverviewPage() {
               <p className="mt-1 mb-3 text-sm text-soft">
                 {monthName(month)}. Card bills and transfers are not counted twice.
               </p>
-              <SpendBars items={spending.data.account} group="account" />
+              <Shares items={spending.data.account} group="account" />
               <a href="#/transactions" className="link mt-3 inline-block text-sm font-medium">
                 Find a payment and the card it used
               </a>
@@ -488,10 +502,11 @@ function CallOut({
       ) : (
         <>
           <p className="mt-2 text-xl font-semibold tracking-tight sm:text-2xl">
-            <ChargeDrill value={group.year} title={name} ids={group.ids} />
+            <ChargeDrill value={group.year.replace("-", "")} title={name} ids={group.ids} />
+            {group.year.startsWith("-") && " refunded"}
           </p>
           <p className="mt-0.5 text-sm text-soft">
-            {toPaise(group.month) === 0n ? "None" : <Amount value={group.month} />} of it in{" "}
+            {toPaise(group.month) === 0n ? "None" : <Amount value={group.month.replace("-", "")} />} of it in{" "}
             {monthName(month, false)}
           </p>
           <ul className="mt-3 border-t border-line pt-1.5">
@@ -632,7 +647,8 @@ function Most({ data }: { data: Record<Group, Item[]> }) {
         ]}
         onChange={setGroup}
       />
-      <SpendBars items={data[group]} group={group} limit={TOP} />
+      <Shares items={data[group]} group={group} limit={TOP} />
+      <Unlabelled items={data.category} />
       {more > 0 && (
         <a href="#/spending" className="link mt-3 inline-block text-sm font-medium">
           See {more} more in Spending
@@ -711,43 +727,87 @@ export function ChangesPage() {
   );
 }
 
-function Choice<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: [T, string][];
-  onChange: (value: T) => void;
-}) {
-  return (
-    <fieldset className="mb-4 inline-flex max-w-full flex-wrap gap-1 rounded-lg bg-sunk p-1 text-sm">
-      <legend className="sr-only">{label}</legend>
-      {options.map(([key, text]) => (
-        <label
-          key={key}
-          className="flex min-h-8 cursor-pointer items-center rounded-md border border-transparent px-3 text-soft hover:text-ink has-checked:border-line has-checked:bg-card has-checked:font-semibold has-checked:text-ink has-focus-visible:outline-2 has-focus-visible:outline-accent"
-        >
-          <input
-            type="radio"
-            name={label}
-            checked={value === key}
-            onChange={() => onChange(key)}
-            className="sr-only"
-          />
-          {text}
-        </label>
-      ))}
-    </fieldset>
-  );
-}
-
 type Group = "category" | "merchant" | "account" | "month";
 const TOP = 6;
 
-function SpendBars({ items, group, limit }: { items: Item[]; group: Group; limit?: number }) {
+const shareTitle = (name: string, month: string) => `${name}, ${monthName(month)}`;
+
+/** Parts of a whole, as a pie or as bars. Both list every name with its amount. */
+function Shares({
+  items,
+  group,
+  limit,
+  wide = false,
+}: {
+  items: Item[];
+  group: "category" | "merchant" | "account";
+  limit?: number;
+  wide?: boolean;
+}) {
+  const { month, open } = useApp();
+  const [view, setView] = useState<"pie" | "bars">("pie");
+  const colours = coloursFor(items);
+  return (
+    <>
+      <div className="inline-block">
+        <Choice
+          label={`Show ${group} as`}
+          value={view}
+          options={[
+            ["pie", "Pie"],
+            ["bars", "Bars"],
+          ]}
+          onChange={setView}
+        />
+      </div>
+      {view === "bars" ? (
+        <SpendBars items={items} group={group} limit={limit} />
+      ) : (
+        <div className={wide ? "gap-10 md:flex md:items-start" : ""}>
+          <Pie
+            items={items}
+            colours={colours}
+            onOpen={(i) =>
+              open(shareTitle(i.name, month), { month, spend: "true", [group]: i.name })
+            }
+          />
+          <div className="min-w-0 flex-1">
+            <SpendBars items={items} group={group} limit={limit} colours={colours} />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Says why most of a chart can be one colour, and where to fix it. */
+function Unlabelled({ items }: { items: Item[] }) {
+  const total = items.reduce((sum, i) => sum + toPaise(i.amount), 0n);
+  const unknown = items.find((i) => i.name === "Uncategorised");
+  const percent = unknown && share(toPaise(unknown.amount), total);
+  if (!percent || percent < 10) return null;
+  return (
+    <p className="mt-3 rounded-lg bg-sunk p-3 text-sm">
+      {percent}% has no category, because the app does not know those names.{" "}
+      <a href="#/checks" className="link font-medium">
+        Set a category
+      </a>{" "}
+      once, and it can apply to similar payments too.
+    </p>
+  );
+}
+
+function SpendBars({
+  items,
+  group,
+  limit,
+  colours,
+}: {
+  items: Item[];
+  group: Group;
+  limit?: number;
+  colours?: Map<string, string>; // the pie above has these, so dots replace the bars
+}) {
   const { month } = useApp();
   if (items.length === 0) return <p className="py-8 text-soft">No spending in {monthName(month)}.</p>;
   const amounts = items.map((i) => toPaise(i.amount));
@@ -765,10 +825,14 @@ function SpendBars({ items, group, limit }: { items: Item[]; group: Group; limit
             key={i.name}
             className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 py-2.5"
           >
-            <span className="font-medium break-words">
-              {group === "account" ? <AccountName name={name} /> : name}
+            <span className="flex min-w-0 items-center font-medium">
+              {colours && <Dot colour={colours.get(i.name)} />}
+              <span className="min-w-0 break-words">
+                {group === "account" ? <AccountName name={name} /> : name}
+              </span>
             </span>
             <span className="flex items-baseline justify-end gap-3">
+              {amount < 0n && <span className="text-sm text-soft">refunded</span>}
               {percent !== null && (
                 <span className="num text-sm text-soft">
                   {percent === 0 ? "under 1" : percent}%
@@ -777,16 +841,18 @@ function SpendBars({ items, group, limit }: { items: Item[]; group: Group; limit
               )}
               <Drill
                 value={i.amount}
-                title={group === "month" ? `Spending, ${name}` : `${name}, ${monthName(month)}`}
+                title={group === "month" ? `Spending, ${name}` : shareTitle(name, month)}
                 query={{ month, spend: "true", [group]: i.name }}
               />
             </span>
-            <span aria-hidden="true" className="col-span-2 h-2 rounded-r-[3px] bg-sunk">
-              <span
-                className="block h-full rounded-r-[3px] bg-accent"
-                style={{ width: `${width}%` }}
-              />
-            </span>
+            {!colours && (
+              <span aria-hidden="true" className="col-span-2 h-2 rounded-r-[3px] bg-sunk">
+                <span
+                  className="block h-full rounded-r-[3px] bg-accent"
+                  style={{ width: `${width}%` }}
+                />
+              </span>
+            )}
           </li>
         );
       })}
@@ -817,9 +883,25 @@ export function SpendingPage() {
         ]}
         onChange={setGroup}
       />
-      {data ? <SpendBars items={data[group]} group={group} /> : <Loading error={error} />}
+      {!data ? (
+        <Loading error={error} />
+      ) : group === "month" ? (
+        <SpendBars items={data.month} group="month" />
+      ) : (
+        <Shares items={data[group]} group={group} wide />
+      )}
+      {data && group === "category" && <Unlabelled items={data.category} />}
     </section>
   );
+}
+
+export function FlowPage() {
+  const { month, account } = useApp();
+  const query = queryString({ month, account });
+  const flows = useApi<Flows>(`flows?${query}`, true);
+  const spending = useApi<Record<Group, Item[]>>(`spending?${query}`, true);
+  if (!flows.data || !spending.data) return <Loading error={flows.error ?? spending.error} />;
+  return <FlowPanel data={flows.data} categories={spending.data.category} />;
 }
 
 interface Standing {

@@ -14,6 +14,7 @@ import {
   Settings,
   Sun,
   Upload,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -23,6 +24,7 @@ import {
   ChangesPage,
   ChecksPage,
   FeesPage,
+  FlowPage,
   OverviewPage,
   RecurringPage,
   SpendingPage,
@@ -49,6 +51,7 @@ const GROUPS: [string, PageEntry[]][] = [
     [
       ["changes", "What changed", ChangesPage, ArrowUpDown],
       ["spending", "Spending", SpendingPage, ChartColumn],
+      ["flow", "Money flow", FlowPage, Workflow],
       ["recurring", "Recurring", RecurringPage, Repeat],
       ["fees", "Fees", FeesPage, Percent],
       ["checks", "Check these", ChecksPage, ListChecks],
@@ -66,7 +69,7 @@ const GROUPS: [string, PageEntry[]][] = [
 ];
 const PAGES = GROUPS.flatMap(([, pages]) => pages);
 const LAST_MONTH: Compare = { account: "", current: "", previous: "" };
-const BY_MONTH = new Set(["", "changes", "spending"]);
+const BY_MONTH = new Set(["", "changes", "spending", "flow"]);
 
 function useRoute() {
   const read = () => location.hash.replace(/^#\//, "");

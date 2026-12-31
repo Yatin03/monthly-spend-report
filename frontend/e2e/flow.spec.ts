@@ -63,6 +63,22 @@ test("from what changed, to its transactions, to importing and correcting", asyn
   await expect(page.getByRole("region", { name: "Aug 2026 in figures" })).toContainText("than Jul");
   await page.getByRole("button", { name: /^Nov 2026, ₹/ }).click();
 
+  // The flow opens the transactions behind a band, and its list holds every amount.
+  const flow = page.getByRole("region", { name: "Where your money went" });
+  await flow.getByText("See every amount as a list").click();
+  await expect(flow).toContainText("Left over");
+  await flow.getByText("Account to category").click();
+  await flow.getByRole("button", { name: /Demo Card A, Groceries, Nov 2026/ }).click();
+  await expect(dialog).toContainText("after refunds");
+  await page.keyboard.press("Escape");
+  await flow.getByText("Category to merchant").click();
+  await expect(flow.locator("svg path").first()).toBeVisible();
+  // The pie says the same as the bars.
+  const groceries = most.getByRole("button", { name: /show transactions for Groceries/ });
+  const asPie = await groceries.textContent();
+  await most.getByText("Bars", { exact: true }).click();
+  await expect(groceries).toHaveText(asPie!);
+
   // One account: the figures, the chart and what they open all follow, on the same month.
   const only = page.getByRole("combobox", { name: "Account", exact: true });
   const trend = page.getByRole("region", { name: "Spending by month" });

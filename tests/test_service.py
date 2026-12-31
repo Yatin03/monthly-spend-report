@@ -9,7 +9,7 @@ from conftest import Import
 
 from monthly_spend_report import service
 from monthly_spend_report.core.categorise import PEOPLE
-from monthly_spend_report.core.types import Period
+from monthly_spend_report.core.types import AccountKind, Period
 from monthly_spend_report.store.db import WrongKeyError, open_db
 from monthly_spend_report.store.repo import Repo
 
@@ -179,3 +179,28 @@ def test_charges_separate_subscriptions_fees_and_small_print(repo: Repo, review:
         ("Surcharges", D("0.00")),  # charged, then waived
     ]
     assert service.charges(repo, 2026, 9).subscriptions[0].was == D("99.00")  # from Nov 2025
+
+
+def test_saved_rows_learn_new_merchants_but_keep_the_users_choices(repo: Repo) -> None:
+    text = "Date,Narration,Amount\n" + "".join(
+        f"0{n}/11/2026,{name},-100.00\n"
+        for n, name in enumerate(["ZEPTONOW", "AIRTEL", "ZUDIO", "LANTERN", "UPI/DECATHLON/1"], 1)
+    )
+    r = service.review_import(
+        repo, filename="a.csv", data=text.encode(), account_kind=AccountKind.BANK
+    )
+    service.save_review(repo, r)
+    ids = {t.description: t.id or 0 for t in repo.ledger()}
+    old = {"ZEPTONOW": "Uncategorised", "AIRTEL": "Office", "ZUDIO": "Uncategorised"}
+    for name, category in (old | {"UPI/DECATHLON/1": PEOPLE}).items():
+        repo.set_category(ids[name], category)
+    service.split(repo, ids["ZUDIO"], [("Gifts", D("40")), ("Clothes", D("60"))])
+    assert service.label_again(repo) == 2
+    assert {t.description: t.category for t in repo.ledger()} == {
+        "ZEPTONOW": "Groceries",
+        "AIRTEL": "Office",
+        "ZUDIO": "Uncategorised",
+        "LANTERN": "Uncategorised",
+        "UPI/DECATHLON/1": "Shopping",
+    }
+    assert service.label_again(repo) == 0

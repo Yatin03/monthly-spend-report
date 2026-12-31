@@ -214,6 +214,18 @@ def create_app(
             out[group] = [{"name": k, "amount": str(v)} for k, v in items if v or group == "month"]
         return out
 
+    @app.get("/api/flows")
+    async def flows(month: str, account: str = "") -> dict[str, Any]:
+        known(account)
+        found = service.flows(repo, *_month(month), account)
+        return {
+            name: [
+                {"source": f.source, "target": f.target, "amount": str(f.amount), "query": f.query}
+                for f in links
+            ]
+            for name, links in found.items()
+        }
+
     @app.get("/api/transactions")
     async def transactions(
         q: str = "",

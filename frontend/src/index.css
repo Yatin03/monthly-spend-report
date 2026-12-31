@@ -19,6 +19,14 @@
   --warn: #7a4b00;
   --warn-bg: #fdf1d8;
   --ok: #1c6640;
+  /* Chart colours, in the order that keeps neighbours apart for colour-blind readers. */
+  --s1: #257de0;
+  --s2: #f47230;
+  --s3: #00b894;
+  --s4: #f2a600;
+  --s5: #ee7fac;
+  --s6: #008a17;
+  --s7: #6a4ce2;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -39,6 +47,13 @@
     --warn: #f2c46b;
     --warn-bg: #352a12;
     --ok: #7fcf9f;
+    --s1: #338ced;
+    --s2: #e76624;
+    --s3: #00a888;
+    --s4: #d28e05;
+    --s5: #e24d8b;
+    --s6: #0aac23;
+    --s7: #9887ef;
   }
 }
 :root[data-theme="dark"] {
@@ -59,6 +74,13 @@
   --warn: #f2c46b;
   --warn-bg: #352a12;
   --ok: #7fcf9f;
+  --s1: #338ced;
+  --s2: #e76624;
+  --s3: #00a888;
+  --s4: #d28e05;
+  --s5: #e24d8b;
+  --s6: #0aac23;
+  --s7: #9887ef;
 }
 
 @theme inline {

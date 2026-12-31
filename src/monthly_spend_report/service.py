@@ -12,11 +12,11 @@ from decimal import Decimal
 
 from monthly_spend_report.core import checks as rules
 from monthly_spend_report.core.categorise import (
-    DEFAULT_RULES,
     PEOPLE,
     UNCATEGORISED,
     Rule,
     categorise,
+    looks_like_person,
     merchant_of,
 )
 from monthly_spend_report.core.classify import SPEND_KINDS, Kind, classify, spending_amount
@@ -283,7 +283,27 @@ def _reconcile(parsed: ParsedStatement, totals: CardTotals) -> Reconciliation:
 
 
 def _category_rules(repo: Repo) -> tuple[Rule, ...]:
-    return tuple(Rule(p, c) for p, c in repo.user_rules()) + DEFAULT_RULES
+    return tuple(Rule(p, c) for p, c in repo.user_rules())
+
+
+def label_again(repo: Repo) -> int:
+    """Let rows saved by an earlier version use merchants learned since. Returns how many changed.
+
+    Only labels the app gave by itself are touched, and never one the user split.
+    """
+    own, split_ids, changed = _category_rules(repo), set(repo.splits()), 0
+    with repo.atomic():
+        for t in repo.ledger():
+            unsure = t.category == UNCATEGORISED or (
+                t.category == PEOPLE and looks_like_person(t.description.upper())
+            )
+            if t.id is None or t.id in split_ids or not unsure:
+                continue
+            category = categorise(t.description, own)
+            if category not in (UNCATEGORISED, t.category):
+                repo.set_category(t.id, category)
+                changed += 1
+    return changed
 
 
 # --- reading -------------------------------------------------------------------------
@@ -479,6 +499,79 @@ def card_dues(repo: Repo) -> list[CardDue]:
             )
         )
     return out
+
+
+@dataclass(frozen=True, slots=True)
+class Flow:
+    """Money moving from one name to another, and the query that finds its transactions."""
+
+    source: str
+    target: str
+    amount: Decimal
+    query: dict[str, str] | None = None
+
+
+BEYOND, LEFT = "Spent beyond money in", "Left over"
+
+
+def flows(repo: Repo, year: int, month: int, account: str = "") -> dict[str, list[Flow]]:
+    """The month as money in and out, account to category, and category to merchant.
+
+    Names paid back more than they took cannot be drawn as a flow, so they are kept apart in
+    "refunded". Together with it, each picture adds up to the month's spending exactly.
+    """
+    when = f"{year}-{month:02d}"
+    pairs: dict[str, dict[tuple[str, str], Decimal]] = {
+        "accounts": defaultdict(lambda: ZERO),
+        "merchants": defaultdict(lambda: ZERO),
+    }
+    totals: dict[str, Decimal] = defaultdict(lambda: ZERO)
+    for r in ledger_rows(repo, account):
+        if r.month != when or r.kind not in SPEND_KINDS:
+            continue
+        for category, amount in r.parts:
+            spend = spending_amount(r.kind, amount)
+            totals[category] += spend
+            if category != PEOPLE:
+                pairs["accounts"][r.account_label, category] += spend
+                pairs["merchants"][category, r.merchant] += spend
+
+    def spent(**names: str) -> dict[str, str]:
+        return {"month": when, "spend": "true", **names}
+
+    s = month_summary(repo, year, month, account)
+    into = [
+        Flow("Income", when, s.income, {"month": when, "kind": Kind.INCOME.value}),
+        Flow(
+            "Not labelled as income",
+            when,
+            s.other_credits,
+            {"month": when, "kind": Kind.OTHER_CREDIT.value},
+        ),
+    ]
+    into += [Flow(f"{c} refunds", when, -v, spent(category=c)) for c, v in totals.items() if v < 0]
+    out = [Flow(when, c, v, spent(category=c)) for c, v in totals.items()]
+    left = sum((f.amount for f in into), ZERO) - sum((f.amount for f in out if f.amount > 0), ZERO)
+    into.append(Flow(BEYOND, when, -left))
+    out.append(Flow(when, LEFT, left))
+    found = {
+        "in_out": into + out,
+        "accounts": [
+            Flow(a, c, v, spent(account=a, category=c)) for (a, c), v in pairs["accounts"].items()
+        ],
+        "merchants": [
+            Flow(c, m, v, spent(category=c, merchant=m)) for (c, m), v in pairs["merchants"].items()
+        ],
+    }
+    refunded = {
+        f"{name}_refunded": [f for f in found[name] if f.amount < 0]
+        for name in ("accounts", "merchants")
+    }
+    drawn = {
+        name: sorted((f for f in links if f.amount > 0), key=lambda f: -f.amount)
+        for name, links in found.items()
+    }
+    return drawn | refunded
 
 
 def _charges(rows: list[LedgerRow]) -> list[rules.Charge]:

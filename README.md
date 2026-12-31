@@ -45,11 +45,16 @@ The Overview answers these questions:
 
 - **How much each month?** A chart of every month, for all accounts together or the one you choose.
 - **What changed?** Compare any two months, or any two statements from the same card or account.
-- **Where did most of it go?** A chart by category or merchant.
+- **Where did most of it go?** A pie or bar chart by category or merchant.
+- **How did it flow?** Three flow diagrams: money in and out, account to category, and category to
+  merchant. Choose a band to see its transactions.
 - **What am I paying quietly?** Subscriptions and their price rises, card and bank fees, and hidden
   charges such as GST on fees, forex markup, surcharges and convenience fees. Only charges printed
   on a statement can be found. A cost mixed into a price or an exchange rate cannot.
-- **Which card paid?** A chart by card and account. Every payment in the app also shows its card.
+- **Which card paid?** A pie or bar chart by card and account. Every payment in the app also shows its card.
+
+Common Indian merchants are recognised by name. Anything else stays Uncategorised until you set a
+category in Check these, and your own choices always come first.
 
 ## Supported formats
 

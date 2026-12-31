@@ -95,6 +95,14 @@ export interface Charges {
   fees: ChargeGroup;
   hidden: ChargeGroup;
 }
+export interface Flow {
+  source: string;
+  target: string;
+  amount: string;
+  query: Query | null;
+}
+export type FlowView = "in_out" | "accounts" | "merchants";
+export type Flows = Record<FlowView | "accounts_refunded" | "merchants_refunded", Flow[]>;
 export interface Found {
   total: string;
   accounts: Item[];

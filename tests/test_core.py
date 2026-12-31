@@ -6,7 +6,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from monthly_spend_report.core.categorise import PEOPLE, UNCATEGORISED, categorise, merchant_of
+from monthly_spend_report.core.categorise import (
+    PEOPLE,
+    UNCATEGORISED,
+    Rule,
+    categorise,
+    merchant_of,
+)
 from monthly_spend_report.core.checks import Charge, possible_duplicates
 from monthly_spend_report.core.classify import Kind, classify, spending_amount
 from monthly_spend_report.core.compare import SpendRow, what_changed
@@ -137,6 +143,38 @@ def test_default_categories_for_indian_merchants() -> None:
     assert categorise("ATM WDL 0023 MG ROAD") == "Cash"
     assert categorise("UPI/RAHUL/99887") == PEOPLE
     assert categorise("XYZ TRADING 77") == UNCATEGORISED
+
+
+@pytest.mark.parametrize(
+    ("text", "category"),
+    [
+        ("SWIGGYLIMITED BANGALORE IN", "Dining"),
+        ("PYU*SWIGGY INSTAMART", "Groceries"),
+        ("WWWMYNTRACOM GURGAON", "Shopping"),
+        ("UPI/BLINKIT/blinkit.payu@hdfcbank/Payment from Ph/HDFC BANK/1234", "Groceries"),
+        ("UPI/9988/zerodha.brk@validicici/collect", "Investments"),
+        ("BIL/INFT/AIRTELPOSTPAID/998", "Bills"),
+        ("ACH/HDFC ERGO/123", "Insurance"),
+        ("CASH WITHDRAWAL FEE", "Fees"),
+        ("HPCL FUEL SURCHARGE WAIVER", "Fees"),
+        ("SALONI TRADERS LTD", UNCATEGORISED),
+        ("PRESENTED CHQ 12", UNCATEGORISED),
+        ("GRAND HOSPITALITY PVT", UNCATEGORISED),
+    ],
+)
+def test_names_as_banks_really_write_them(text: str, category: str) -> None:
+    assert categorise(text) == category
+
+
+def test_the_users_own_rule_beats_a_known_merchant() -> None:
+    assert categorise("UPI/SWIGGY/123", (Rule("SWIGGY", "Office lunch"),)) == "Office lunch"
+
+
+def test_upi_merchant_is_the_payee_not_the_app_that_paid() -> None:
+    line = "UPI/{}/Payment from PhonePe/HDFC BANK/412345678901"
+    assert merchant_of(line.format("LANTERN BOOKS/lantern@ybl")) == "LANTERN BOOKS"
+    assert merchant_of(line.format("412233/lantern.books@ybl")) == "LANTERN.BOOKS"
+    assert merchant_of("UPI/PAYTM/123") == "PAYTM"
 
 
 def test_merchant_name_drops_reference_numbers() -> None:
