@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   python:
-    runs-on: macos-latest
+    runs-on: macos-15
     strategy:
       matrix:
         python: ["3.11", "3.13"]
@@ -22,7 +22,7 @@ jobs:
       - run: uv run mypy
       - run: uv run pytest -q
   ui:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
