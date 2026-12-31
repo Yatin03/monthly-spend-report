@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { queryString, useApi, type Found, type Meta, type Query } from "./api";
-import { monthName } from "./money";
+import { biggestFirst, monthName } from "./money";
 import {
   ChangesPage,
   ChecksPage,
@@ -362,7 +362,7 @@ function DrillDialog({
               </ul>
             </section>
           )}
-          <TransactionList rows={data.rows} onChange={reload} />
+          <TransactionList rows={biggestFirst(data.rows, (t) => t.amount)} onChange={reload} />
         </>
       )}
     </Dialog>

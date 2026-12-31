@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { fileTitle, dayName, format, fromPaise, periodName, share, toPaise } from "./money";
+import { biggestFirst, fileTitle, dayName, format, fromPaise, periodName, share, toPaise } from "./money";
 import { foldSmall, layout } from "./steps";
 
 test("Indian grouping matches the Python formatter", () => {
@@ -40,6 +40,13 @@ test("folding small steps keeps the exact total", () => {
   const folded = foldSmall(steps);
   expect(folded).toHaveLength(12);
   expect(sum(folded)).toBe(sum(steps));
+});
+
+test("the largest amount comes first, in or out", () => {
+  const order = (list: string[]) => biggestFirst(list, (x) => x);
+  expect(order(["-5.00", "100.00", "-2000.50", "5.00"])).toEqual(["-2000.50", "100.00", "-5.00", "5.00"]);
+  const few = ["-1", "3", "-2"].map((delta) => ({ name: delta, delta }));
+  expect(foldSmall(few).map((s) => s.delta)).toEqual(["3", "-2", "-1"]);
 });
 
 test("each bar starts where the last one ended", () => {

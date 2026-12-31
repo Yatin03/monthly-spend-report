@@ -171,6 +171,17 @@ def test_recurring_says_which_card_pays(full: TestClient) -> None:
     assert paid["SPOTIFY PREMIUM"] == "Demo Card B"
 
 
+def test_reports_put_the_biggest_amount_first(full: TestClient) -> None:
+    spending = full.get("/api/spending?month=2026-11").json()
+    lists = {g: [i["amount"] for i in spending[g]] for g in ("category", "merchant", "account")}
+    lists["recurring"] = [i["latest"] for i in full.get("/api/recurring").json()]
+    lists["fees"] = [i["amount"] for i in full.get("/api/fees").json()["groups"]]
+    lists["dues"] = [i["remaining"] for i in full.get("/api/overview?month=2026-11").json()["dues"]]
+    for name, amounts in lists.items():
+        found = [Decimal(a) for a in amounts]
+        assert len(found) > 1 and found == sorted(found, reverse=True), name
+
+
 def test_first_month_has_nothing_to_compare(full: TestClient) -> None:
     body = full.get("/api/changes", params={"month": "2026-01"}).json()
     assert body["available"] is False and len(body["missing"]["2025-12"]) == 4

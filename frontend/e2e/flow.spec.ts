@@ -73,6 +73,35 @@ test("from what changed, to its transactions, to importing and correcting", asyn
   await page.keyboard.press("Escape");
   await flow.getByText("Category to merchant").click();
   await expect(flow.locator("svg path").first()).toBeVisible();
+  // All of a row opens, not only its amount, and so does its slice. The biggest payment is first.
+  await page.getByRole("link", { name: "Spending", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Spending in Nov 2026" })).toBeVisible();
+  const box = page.getByRole("main").getByText("Uncategorised", { exact: true });
+  await box.click({ force: true });
+  await expect(dialog.getByRole("heading", { name: "Uncategorised, Nov 2026" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("main").getByText("Groceries", { exact: true }).click({ force: true });
+  await expect(dialog.getByRole("listitem").nth(1)).toBeVisible();
+  const amounts = (await dialog.getByRole("listitem").allInnerTexts()).map((text) =>
+    Number(/₹([\d,]+\.\d\d)/.exec(text)![1]!.replaceAll(",", "")),
+  );
+  expect(amounts).toEqual([...amounts].sort((a, b) => b - a));
+  await page.keyboard.press("Escape");
+  const slice = await page.locator('main circle[stroke="var(--muted)"]').evaluate((circle) => {
+    const ring = circle.closest("svg")!.getBoundingClientRect();
+    const size = parseFloat(circle.getAttribute("stroke-dasharray")!);
+    const start = -parseFloat(circle.getAttribute("stroke-dashoffset")!);
+    const angle = ((start + size / 2) / 100) * 2 * Math.PI; // clockwise from the top
+    const reach = ring.width * 0.41;
+    return {
+      x: ring.x + ring.width / 2 + reach * Math.sin(angle),
+      y: ring.y + ring.height / 2 - reach * Math.cos(angle),
+    };
+  });
+  await page.mouse.click(slice.x, slice.y);
+  await expect(dialog.getByRole("heading", { name: "Uncategorised, Nov 2026" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
   // The pie says the same as the bars.
   const groceries = most.getByRole("button", { name: /show transactions for Groceries/ });
   const asPie = await groceries.textContent();

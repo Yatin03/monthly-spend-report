@@ -273,7 +273,7 @@ def create_app(
                     accounts[r.account_label] = accounts.get(r.account_label, ZERO) + value
             rows.append(_txn(r))
         rows.sort(key=lambda x: (x["date"], x["id"]), reverse=True)
-        ranked = sorted(accounts.items(), key=lambda kv: kv[1], reverse=True)
+        ranked = sorted(accounts.items(), key=lambda kv: -abs(kv[1]))
         return {
             "total": str(total),
             "accounts": [{"name": name, "amount": str(v)} for name, v in ranked],

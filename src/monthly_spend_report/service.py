@@ -499,7 +499,7 @@ def card_dues(repo: Repo) -> list[CardDue]:
                 rec.gap,
             )
         )
-    return out
+    return sorted(out, key=lambda d: -d.remaining)
 
 
 @dataclass(frozen=True, slots=True)
@@ -565,7 +565,7 @@ def flows(repo: Repo, year: int, month: int, account: str = "") -> dict[str, lis
         ],
     }
     refunded = {
-        f"{name}_refunded": [f for f in found[name] if f.amount < 0]
+        f"{name}_refunded": sorted((f for f in found[name] if f.amount < 0), key=lambda f: f.amount)
         for name in ("accounts", "merchants")
     }
     drawn = {
@@ -613,7 +613,7 @@ def unverified(repo: Repo) -> list[dict[str, object]]:
             "gap": None if s.reconciliation.gap is None else str(s.reconciliation.gap),
             "reason": s.reconciliation.reason or "The printed total does not match the rows.",
         }
-        for s in repo.statements()
+        for s in sorted(repo.statements(), key=lambda s: -abs(s.reconciliation.gap or ZERO))
         if not s.reconciliation.verified
     ]
 
@@ -706,7 +706,7 @@ def charges(repo: Repo, year: int, month: int, account: str = "") -> Charges:
     return Charges(
         first,
         ranked(list(subscriptions.values())),
-        ranked(unlabelled),
+        unlabelled,  # already biggest first
         ranked([x for x in fees.values() if x.name not in hidden]),
         ranked([x for x in fees.values() if x.name in hidden]),
     )

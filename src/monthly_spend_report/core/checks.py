@@ -86,9 +86,12 @@ def new_merchants(charges: Sequence[Charge]) -> set[int]:
 
 
 def standing_charges(charges: Sequence[Charge]) -> list[Standing]:
-    """Once-a-month charges seen in 3+ months, each within 15% of the one before."""
+    """Once-a-month charges seen in 3+ months, each within 15% of the one before.
+
+    The biggest comes first.
+    """
     out = []
-    for merchant, group in sorted(by_merchant(charges).items()):
+    for merchant, group in by_merchant(charges).items():
         months = {c.month for c in group}
         if len(months) < 3 or len(group) != len(months):
             continue
@@ -108,4 +111,4 @@ def standing_charges(charges: Sequence[Charge]) -> list[Standing]:
                     tuple(c.id for c in group),
                 )
             )
-    return out
+    return sorted(out, key=lambda s: (-s.latest, s.merchant))

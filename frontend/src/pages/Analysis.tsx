@@ -35,7 +35,7 @@ import {
   useApp,
 } from "../ui";
 import { Waterfall, type Side } from "../Waterfall";
-import { dayName, format, fromPaise, monthName, periodName, share, toPaise } from "../money";
+import { biggestFirst, dayName, format, fromPaise, monthName, periodName, share, toPaise } from "../money";
 
 const days = (s: StatementInfo) => (Date.parse(s.end) - Date.parse(s.start)) / 86_400_000 + 1;
 
@@ -824,7 +824,7 @@ function SpendBars({
         return (
           <li
             key={i.name}
-            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 py-2.5"
+            className="relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 rounded-md -mx-2 px-2 py-2.5 hover:bg-sunk"
           >
             <span className="flex min-w-0 items-center font-medium">
               {colours && <Dot colour={colours.get(i.name)} />}
@@ -844,6 +844,7 @@ function SpendBars({
                 value={i.amount}
                 title={group === "month" ? `Spending, ${name}` : shareTitle(name, month)}
                 query={{ month, spend: "true", [group]: i.name }}
+                className="after:absolute after:inset-0" // the whole row opens it
               />
             </span>
             {!colours && (
@@ -1072,7 +1073,7 @@ export function ChecksPage() {
         <section key={key} className="panel">
           <h2>{title}</h2>
           <p className="mt-1 mb-3 text-sm text-soft">{why}</p>
-          <TransactionList rows={data[key]!} onChange={reload} />
+          <TransactionList rows={biggestFirst(data[key]!, (t) => t.amount)} onChange={reload} />
         </section>
       ))}
     </div>

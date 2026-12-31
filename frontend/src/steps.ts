@@ -1,4 +1,4 @@
-import { fromPaise, toPaise } from "./money";
+import { biggestFirst, fromPaise, toPaise } from "./money";
 
 export interface Step {
   name: string;
@@ -14,12 +14,8 @@ const LIMIT = 12;
 
 /** Keep the biggest steps and add the rest together, so the steps still sum exactly. */
 export function foldSmall(steps: Step[], limit = LIMIT): Step[] {
-  if (steps.length <= limit) return steps;
-  const sorted = [...steps].sort((a, b) => {
-    const [x, y] = [toPaise(a.delta), toPaise(b.delta)];
-    const diff = (y < 0n ? -y : y) - (x < 0n ? -x : x);
-    return diff > 0n ? 1 : diff < 0n ? -1 : 0;
-  });
+  const sorted = biggestFirst(steps, (s) => s.delta);
+  if (sorted.length <= limit) return sorted;
   const rest = sorted.slice(limit - 1).reduce((sum, s) => sum + toPaise(s.delta), 0n);
   return [
     ...sorted.slice(0, limit - 1),

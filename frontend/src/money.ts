@@ -49,3 +49,12 @@ export const fileTitle = (name: string) =>
   name
     .replace(/(?:[\dXx*•]{4}[ -]){2,}[\dXx*•]{1,4}|[Xx*•]{2,}[ _-]?\d+|\d{5,}/g, "…")
     .replace(/(?<!\d)(?!(?:19|20)\d\d)\d{4}(?!\d)/g, "…");
+
+/** A copy with the largest amounts first, whichever way the money went. */
+export function biggestFirst<T>(items: T[], amount: (item: T) => string): T[] {
+  const size = (item: T) => {
+    const paise = toPaise(amount(item));
+    return paise < 0n ? -paise : paise;
+  };
+  return [...items].sort((a, b) => Number(size(b) - size(a)));
+}
