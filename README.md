@@ -41,7 +41,7 @@ Add as many statement files at once as you like. Monthly Spend Report reads each
 the bank, account type and dates. It asks only for what the file does not say, and you can correct
 anything before you save.
 
-The Overview answers four questions:
+The Overview answers these questions:
 
 - **How much each month?** A chart of every month, for all accounts together or the one you choose.
 - **What changed?** Compare any two months, or any two statements from the same card or account.
