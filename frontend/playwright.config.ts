@@ -10,5 +10,7 @@ export default defineConfig({
     cwd: "..",
     url: "http://127.0.0.1:8799",
     reuseExistingServer: false,
+    // The default is SIGKILL, which would leave the temporary database behind.
+    gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
   },
 });

@@ -12,10 +12,17 @@ const url = "http://127.0.0.1:8799/#/";
 await page.goto(url);
 await page.getByRole("list", { name: "Changes by category" }).getByRole("button").first().click();
 await page.screenshot({ path: `${out}/state-expanded.png` });
-await page.getByRole("button", { name: /Spending in Nov 2026/ }).click();
+await page.getByRole("button", { name: /Spending, Nov 2026/ }).click();
 await page.getByRole("button", { name: /^Edit/ }).first().click();
 await page.getByRole("button", { name: "Split it" }).click();
 await shot("drill-split", false);
+await page.keyboard.press("Escape");
+await page.getByRole("combobox", { name: "Compare", exact: true }).selectOption("Demo Card B ••5544");
+await page.getByText(/compared with 1 Nov/i).waitFor();
+await shot("statements");
+await page.getByRole("button", { name: /show transactions for Spending, Dec 2026/ }).last().click();
+await page.getByText("Paid with", { exact: true }).waitFor();
+await shot("paid-with", false);
 await page.goto(url + "import");
 await page.reload();
 await page.getByLabel("Statement files").setInputFiles([

@@ -31,6 +31,15 @@ export function monthName(month: string, year = true): string {
   return year ? `${name} ${month.slice(0, 4)}` : name;
 }
 
-export function dayName(iso: string): string {
-  return `${Number(iso.slice(8, 10))} ${monthName(iso)}`;
+export function dayName(iso: string, year = true): string {
+  return `${Number(iso.slice(8, 10))} ${monthName(iso, year)}`;
+}
+
+export function periodName(start: string, end: string): string {
+  return `${dayName(start, start.slice(0, 4) !== end.slice(0, 4))} to ${dayName(end)}`;
+}
+
+/** Whole percent of a total, or null when a share makes no sense (refunds, empty totals). */
+export function share(part: bigint, total: bigint): number | null {
+  return part > 0n && total >= part ? Number((part * 200n + total) / (total * 2n)) : null;
 }

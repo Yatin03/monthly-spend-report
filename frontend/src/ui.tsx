@@ -1,11 +1,27 @@
-import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  CreditCard,
+  Landmark,
+  X,
+} from "lucide-react";
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import type { Meta, Query } from "./api";
 import { format } from "./money";
 
+/** Empty strings mean the default: all accounts, by month, against the one before. */
+export interface Compare {
+  account: string;
+  current: string;
+  previous: string;
+}
 export interface AppState {
   meta: Meta;
   month: string;
+  compare: Compare;
+  setCompare: (value: Compare) => void;
   hidden: boolean;
   open: (title: string, query: Query) => void;
   refresh: () => void;
@@ -62,6 +78,19 @@ export function Drill({
       <Amount value={value} signed={signed} />
       <span className="sr-only">, show transactions for {title}</span>
     </button>
+  );
+}
+
+/** A card or bank account, with an icon for which of the two it is. */
+export function AccountName({ name }: { name: string }) {
+  const { meta } = useApp();
+  const card = meta.accounts.find((a) => a.name === name)?.kind === "card";
+  const Icon = card ? CreditCard : Landmark;
+  return (
+    <span className="inline-flex max-w-full items-center gap-1.5 align-bottom">
+      <Icon size={16} aria-hidden="true" className="shrink-0" />
+      <span className="min-w-0 break-words">{name}</span>
+    </span>
   );
 }
 

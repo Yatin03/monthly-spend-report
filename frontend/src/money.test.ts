@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { dayName, format, fromPaise, toPaise } from "./money";
+import { dayName, format, fromPaise, periodName, share, toPaise } from "./money";
 import { foldSmall, layout } from "./steps";
 
 test("Indian grouping matches the Python formatter", () => {
@@ -19,6 +19,16 @@ test("money survives values a float would round", () => {
 
 test("dates read naturally", () => {
   expect(dayName("2026-11-05")).toBe("5 Nov 2026");
+  expect(periodName("2026-10-15", "2026-11-14")).toBe("15 Oct to 14 Nov 2026");
+  expect(periodName("2026-12-15", "2027-01-14")).toBe("15 Dec 2026 to 14 Jan 2027");
+});
+
+test("a share is only shown when it means something", () => {
+  expect(share(1n, 3n)).toBe(33);
+  expect(share(2n, 3n)).toBe(67);
+  expect(share(5n, 5n)).toBe(100);
+  for (const [part, total] of [[-5n, 10n], [5n, 0n], [5n, 3n]] as const)
+    expect(share(part, total)).toBeNull();
 });
 
 test("folding small steps keeps the exact total", () => {

@@ -19,12 +19,20 @@ export interface AccountInfo {
   kind: "bank" | "card";
   last4: string;
 }
+export interface StatementInfo {
+  id: number;
+  account: string;
+  start: string;
+  end: string;
+  verified: boolean;
+}
 export interface Meta {
   demo: boolean;
   months: string[];
   complete_months: string[];
   categories: string[];
   accounts: AccountInfo[];
+  statements: StatementInfo[];
 }
 export interface Due {
   account: string;
@@ -56,7 +64,6 @@ export type Changes =
   | { available: false; previous: string; missing: Record<string, string[]> }
   | {
       available: true;
-      previous: string;
       from_total: string;
       to_total: string;
       difference: string;
@@ -65,6 +72,11 @@ export type Changes =
 export interface Item {
   name: string;
   amount: string;
+}
+export interface Found {
+  total: string;
+  accounts: Item[];
+  rows: Txn[];
 }
 export type Query = Record<string, string>;
 

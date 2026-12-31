@@ -17,7 +17,7 @@ test("from what changed, to its transactions, to importing and correcting", asyn
   // The hero opens into merchants, then into transactions. Keyboard only.
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("You spent");
-  await page.getByLabel("Month").selectOption("2026-11");
+  await page.getByRole("combobox", { name: "Month", exact: true }).selectOption("2026-11");
   const step = page.getByRole("list", { name: "Changes by category" }).getByRole("button").first();
   await step.focus();
   await page.keyboard.press("Enter");
@@ -29,6 +29,27 @@ test("from what changed, to its transactions, to importing and correcting", asyn
   await expect(dialog.getByRole("listitem").first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+
+  // Any earlier month, then two statements of one card.
+  const compare = page.getByRole("group", { name: "What to compare" });
+  await compare.getByRole("combobox", { name: "Compare with" }).selectOption("2026-08");
+  await expect(page.getByText(/compared with Aug 2026/)).toBeVisible();
+  await compare.getByRole("combobox", { name: "Compare", exact: true }).selectOption("Demo Card B ••5544");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("with Demo Card B ••5544");
+  await expect(page.getByText(/compared with 1 Nov to 30 Nov 2026/)).toBeVisible();
+  await expect(page.getByText("Not verified: 1 Dec to 31 Dec 2026")).toBeVisible();
+
+  // The biggest category opens to show which card paid.
+  const most = page.getByRole("region", { name: "Where you spent the most in Nov" });
+  await most.getByRole("button", { name: /show transactions for Groceries/ }).click();
+  await expect(dialog).toContainText("Paid with Demo Card A ••9876");
+  await page.keyboard.press("Escape");
+  const paid = page.getByRole("region", { name: "Which card or account paid in Nov" });
+  await expect(paid.getByRole("listitem")).toHaveCount(3);
+  await page.getByRole("button", { name: /show transactions for Spending, Nov 2026/ }).last().click();
+  await dialog.getByRole("button", { name: /Spending, Nov 2026, Demo Card B/ }).click();
+  await expect(dialog.getByRole("heading", { name: "Spending, Nov 2026, Demo Card B" })).toBeVisible();
+  await page.keyboard.press("Escape");
 
   // Hiding amounts leaves no rupee figure on the page.
   await page.getByRole("button", { name: "Hide amounts" }).click();
@@ -60,7 +81,10 @@ test("from what changed, to its transactions, to importing and correcting", asyn
 
   // Three accounts have no January statement, so the month is labelled and not compared.
   await page.getByRole("link", { name: "What changed" }).click();
-  await page.getByLabel("Month").selectOption({ label: "Jan 2027 (partial)" });
+  await compare.getByRole("combobox", { name: "Compare", exact: true }).selectOption("");
+  await page
+    .getByRole("combobox", { name: "Month", exact: true })
+    .selectOption({ label: "Jan 2027 (partial)" });
   await expect(page.getByText("These months cannot be compared yet")).toBeVisible();
 
   expect(outside).toEqual([]);

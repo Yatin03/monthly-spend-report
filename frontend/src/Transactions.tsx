@@ -2,7 +2,7 @@ import { Pencil } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { api, post, type Txn } from "./api";
 import { dayName, format, fromPaise, toPaise } from "./money";
-import { Amount, useApp } from "./ui";
+import { AccountName, Amount, useApp } from "./ui";
 
 const KINDS: Record<string, string> = {
   transfer: "Transfer, not counted",
@@ -27,7 +27,11 @@ export function TransactionList({ rows, onChange }: { rows: Txn[]; onChange: () 
               <div className="min-w-0">
                 <p className="font-medium break-words">{t.description}</p>
                 <p className="mt-0.5 text-sm text-soft">
-                  {dayName(t.date)}, {t.account}
+                  {dayName(t.date)}
+                </p>
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-sm">
+                  {t.amount.startsWith("-") && t.kind !== "transfer" && "Paid with "}
+                  <AccountName name={t.account} />
                 </p>
                 <p className="mt-0.5 text-sm text-soft">
                   {t.splits.length > 0

@@ -1,6 +1,6 @@
 import { Eye, EyeOff, Moon, Sun } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { queryString, useApi, type Meta, type Query, type Txn } from "./api";
+import { queryString, useApi, type Found, type Meta, type Query } from "./api";
 import { monthName } from "./money";
 import {
   ChangesPage,
@@ -13,7 +13,16 @@ import {
 import { ImportPage } from "./pages/Import";
 import { AccountsPage, SettingsPage, TransactionsPage } from "./pages/Records";
 import { TransactionList } from "./Transactions";
-import { Amount, AppContext, Dialog, Loading, type AppState } from "./ui";
+import {
+  AccountName,
+  Amount,
+  AppContext,
+  Dialog,
+  Drill,
+  Loading,
+  type AppState,
+  type Compare,
+} from "./ui";
 
 const PAGES: [string, string, () => ReactNode][] = [
   ["", "Overview", OverviewPage],
@@ -27,6 +36,7 @@ const PAGES: [string, string, () => ReactNode][] = [
   ["import", "Import", ImportPage],
   ["settings", "Settings", SettingsPage],
 ];
+const LAST_MONTH: Compare = { account: "", current: "", previous: "" };
 const BY_MONTH = new Set(["", "changes", "spending"]);
 
 function useRoute() {
@@ -59,6 +69,9 @@ export function App() {
 function Shell({ meta, reload }: { meta: Meta; reload: () => void }) {
   const route = useRoute();
   const [chosen, setChosen] = useState("");
+  const [picked, setCompare] = useState(LAST_MONTH);
+  const compare =
+    !picked.account || meta.accounts.some((a) => a.name === picked.account) ? picked : LAST_MONTH;
   const [hidden, setHidden] = useState(() => localStorage.getItem("hidden") === "1");
   const [drill, setDrill] = useState<{ title: string; query: Query } | null>(null);
   const [version, setVersion] = useState(0);
@@ -71,8 +84,8 @@ function Shell({ meta, reload }: { meta: Meta; reload: () => void }) {
   }, [reload]);
   const open = useCallback((title: string, query: Query) => setDrill({ title, query }), []);
   const state = useMemo<AppState>(
-    () => ({ meta, month, hidden, open, refresh }),
-    [meta, month, hidden, open, refresh],
+    () => ({ meta, month, compare, setCompare, hidden, open, refresh }),
+    [meta, month, compare, hidden, open, refresh],
   );
   const page = PAGES.find(([path]) => path === route) ?? PAGES[0]!;
   const [path, name, Page] = page;
@@ -127,13 +140,16 @@ function Shell({ meta, reload }: { meta: Meta; reload: () => void }) {
         </header>
         <main id="main" tabIndex={-1} className="min-w-0 pt-4 outline-none lg:pt-8">
           <div className="mb-4 flex min-h-10 flex-wrap items-center gap-2">
-            {BY_MONTH.has(path) && !empty && (
+            {BY_MONTH.has(path) && !empty && !(path === "changes" && compare.account) && (
               <label className="flex items-center gap-2">
                 <span className="text-sm text-soft">Month</span>
                 <select
                   className="field w-auto"
                   value={month}
-                  onChange={(e) => setChosen(e.target.value)}
+                  onChange={(e) => {
+                    setChosen(e.target.value);
+                    setCompare({ ...compare, previous: compare.account && compare.previous });
+                  }}
                 >
                   {[...meta.months].reverse().map((m) => (
                     <option key={m} value={m}>
@@ -200,9 +216,7 @@ function DrillDialog({
   query: Query;
   onClose: () => void;
 }) {
-  const { data, error, reload } = useApi<{ total: string; rows: Txn[] }>(
-    `transactions?${queryString(query)}`,
-  );
+  const { data, error, reload } = useApi<Found>(`transactions?${queryString(query)}`);
   return (
     <Dialog title={title} onClose={onClose}>
       {!data ? (
@@ -214,6 +228,25 @@ function DrillDialog({
             {query.spend ? "spending" : "adding up to"} <Amount value={data.total} />
             {query.spend && " after refunds"}
           </p>
+          {query.spend && data.accounts.length > 1 && (
+            <section className="mb-4 rounded-lg bg-sunk p-4 text-sm" aria-labelledby="paid-h">
+              <h3 id="paid-h" className="font-semibold">
+                Paid with
+              </h3>
+              <ul className="mt-2 space-y-2">
+                {data.accounts.map((a) => (
+                  <li key={a.name} className="flex items-center justify-between gap-4">
+                    <AccountName name={a.name} />
+                    <Drill
+                      value={a.amount}
+                      title={`${title}, ${a.name}`}
+                      query={{ ...query, account: a.name }}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <TransactionList rows={data.rows} onChange={reload} />
         </>
       )}

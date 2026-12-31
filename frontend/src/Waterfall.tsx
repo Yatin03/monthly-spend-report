@@ -1,16 +1,33 @@
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type { Changes } from "./api";
-import { fromPaise, monthName, toPaise } from "./money";
+import { fromPaise, toPaise } from "./money";
 import { Amount, Direction, Drill, useApp } from "./ui";
 import { foldSmall, layout, type Bar } from "./steps";
 
 type Ready = Extract<Changes, { available: true }>;
 
-export function Waterfall({ data, by }: { data: Ready; by: "category" | "merchant" }) {
-  const { month, open } = useApp();
+/** One end of the comparison. `field` and `key` filter the transactions behind it. */
+export interface Side {
+  field: "month" | "statement";
+  key: string;
+  label: string;
+}
+
+export function Waterfall({
+  data,
+  by,
+  from,
+  to,
+}: {
+  data: Ready;
+  by: "category" | "merchant";
+  from: Side;
+  to: Side;
+}) {
+  const { open } = useApp();
   const [expanded, setExpanded] = useState<string | null>(null);
-  const months = `${data.previous},${month}`;
+  const both = { [from.field]: `${from.key},${to.key}` };
   const merchants = new Map<string, bigint>();
   const steps =
     by === "category"
@@ -21,7 +38,7 @@ export function Waterfall({ data, by }: { data: Ready; by: "category" | "merchan
 
   return (
     <div>
-      <Total month={data.previous} value={data.from_total} at={start} />
+      <Total side={from} value={data.from_total} at={start} />
       <ol aria-label={`Changes by ${by}`}>
         {bars.map((bar) => {
           const step = data.steps.find((s) => by === "category" && s.category === bar.name);
@@ -35,7 +52,7 @@ export function Waterfall({ data, by }: { data: Ready; by: "category" | "merchan
                 onClick={() =>
                   step
                     ? setExpanded(isOpen ? null : bar.name)
-                    : open(bar.name, { merchant: bar.name, month: months, spend: "true" })
+                    : open(bar.name, { ...both, merchant: bar.name, spend: "true" })
                 }
               />
               {step && isOpen && (
@@ -49,9 +66,9 @@ export function Waterfall({ data, by }: { data: Ready; by: "category" | "merchan
                           signed
                           title={`${m.merchant} in ${step.category}`}
                           query={{
+                            ...both,
                             category: step.category,
                             merchant: m.merchant,
-                            month: months,
                             spend: "true",
                           }}
                         />
@@ -60,21 +77,21 @@ export function Waterfall({ data, by }: { data: Ready; by: "category" | "merchan
                   </ul>
                   <p className="mt-3 border-t border-line pt-3 text-soft">
                     All {step.category} in{" "}
-                    {[data.previous, month].map((m, i) => (
-                      <span key={m}>
+                    {[from, to].map((side, i) => (
+                      <span key={side.key}>
                         {i > 0 && " and "}
                         <button
                           type="button"
                           className="link text-ink"
                           onClick={() =>
-                            open(`${step.category}, ${monthName(m)}`, {
+                            open(`${step.category}, ${side.label}`, {
                               category: step.category,
-                              month: m,
+                              [side.field]: side.key,
                               spend: "true",
                             })
                           }
                         >
-                          {monthName(m)}
+                          {side.label}
                         </button>
                       </span>
                     ))}
@@ -85,7 +102,7 @@ export function Waterfall({ data, by }: { data: Ready; by: "category" | "merchan
           );
         })}
       </ol>
-      <Total month={month} value={data.to_total} at={end} last />
+      <Total side={to} value={data.to_total} at={end} last />
     </div>
   );
 }
@@ -143,19 +160,19 @@ function Row({
 }
 
 function Total({
-  month,
+  side,
   value,
   at,
   last,
 }: {
-  month: string;
+  side: Side;
   value: string;
   at: number;
   last?: boolean;
 }) {
   return (
     <div className={`${GRID} py-3 ${last ? "border-t-2 border-ink" : "border-b border-ink"}`}>
-      <span className="font-semibold">{monthName(month)}</span>
+      <span className="font-semibold">{side.label}</span>
       <span
         aria-hidden="true"
         className="relative order-last col-span-2 h-5 sm:order-none sm:col-span-1"
@@ -165,8 +182,8 @@ function Total({
       <span className="text-right font-semibold">
         <Drill
           value={value}
-          title={`Spending in ${monthName(month)}`}
-          query={{ month, spend: "true" }}
+          title={`Spending, ${side.label}`}
+          query={{ [side.field]: side.key, spend: "true" }}
         />
       </span>
     </div>

@@ -1,6 +1,6 @@
 import { Check, CircleDashed, Download, Minus, TriangleAlert } from "lucide-react";
 import { useDeferredValue, useState, type FormEvent } from "react";
-import { post, queryString, useApi, type Txn } from "../api";
+import { post, queryString, useApi, type Found } from "../api";
 import { monthName } from "../money";
 import { TransactionList } from "../Transactions";
 import { Amount, Loading, useApp } from "../ui";
@@ -9,7 +9,7 @@ export function TransactionsPage() {
   const { meta } = useApp();
   const [filter, setFilter] = useState({ q: "", month: "", category: "", account: "" });
   const query = useDeferredValue(queryString(filter));
-  const { data, error, reload } = useApi<{ total: string; rows: Txn[] }>(`transactions?${query}`);
+  const { data, error, reload } = useApi<Found>(`transactions?${query}`);
   const [last, setLast] = useState(data);
   if (data && data !== last) setLast(data); // keep the old rows on screen while typing
   const view = data ?? last;
@@ -41,7 +41,7 @@ export function TransactionsPage() {
             <option key={c}>{c}</option>
           ))}
         </Select>
-        <Select label="Account" value={filter.account} onChange={set("account")}>
+        <Select label="Card or account" value={filter.account} onChange={set("account")}>
           {meta.accounts.map((a) => (
             <option key={a.name}>{a.name}</option>
           ))}
