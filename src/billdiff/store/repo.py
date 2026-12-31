@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -12,7 +13,15 @@ from typing import Any
 
 import sqlcipher3
 
-from billdiff.core.types import AccountKind, Period, Reconciliation, Txn
+from billdiff.core.types import AccountKind, Period, Reconciliation, Txn, hide_numbers
+
+
+def free_name(label: str, taken: set[str]) -> str:
+    """The label itself, or "HDFC Bank 2" when another account already has it."""
+    name, n = label, 2
+    while name in taken:
+        name, n = f"{label} {n}", n + 1
+    return name
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,7 +29,11 @@ class Account:
     id: int
     label: str
     kind: AccountKind
-    last4: str
+    last4: str  # for matching only, never shown; "?001" when no statement has said it
+
+    @property
+    def number_known(self) -> bool:
+        return self.last4.isdigit()
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,21 +61,32 @@ class Repo:
             raise
         self.conn.commit()
 
-    def ensure_account(self, label: str, kind: AccountKind, last4: str) -> int:
-        self.conn.execute(
-            "INSERT OR IGNORE INTO accounts(label, kind, last4) VALUES (?, ?, ?)",
+    def add_account(self, label: str, kind: AccountKind, last4: str = "") -> int:
+        if not last4:
+            known = self.conn.execute("SELECT coalesce(max(id), 0) FROM accounts").fetchone()[0]
+            last4 = f"?{known + 1:03d}"
+        cur = self.conn.execute(
+            "INSERT INTO accounts(label, kind, last4) VALUES (?, ?, ?)",
             (label, kind.value, last4),
         )
-        row = self.conn.execute(
-            "SELECT id FROM accounts WHERE kind = ? AND last4 = ?", (kind.value, last4)
-        ).fetchone()
-        return int(row[0])
+        return int(cur.lastrowid or 0)
+
+    def update_account(self, account_id: int, label: str, last4: str) -> None:
+        self.conn.execute(
+            "UPDATE accounts SET label = ?, last4 = ? WHERE id = ?", (label, last4, account_id)
+        )
 
     def accounts(self) -> list[Account]:
+        """Labels are made unique and free of numbers here, so every screen can use them as is."""
         rows = self.conn.execute(
             "SELECT id, label, kind, last4 FROM accounts ORDER BY id"
         ).fetchall()
-        return [Account(r[0], r[1], AccountKind(r[2]), r[3]) for r in rows]
+        out: list[Account] = []
+        for r in rows:
+            label = re.sub(rf"\W*(?<!\d){re.escape(r[3])}(?!\d)", "", hide_numbers(r[1])).strip()
+            label = free_name(label or "Account", {a.label for a in out})
+            out.append(Account(r[0], label, AccountKind(r[2]), r[3]))
+        return out
 
     # --- statements --------------------------------------------------------------
     def has_file(self, file_hash: str) -> bool:

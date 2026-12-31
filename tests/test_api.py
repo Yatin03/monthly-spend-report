@@ -18,7 +18,7 @@ PORT = 47831
 URL = f"http://127.0.0.1:{PORT}"
 WRITE = {"x-billdiff": "1"}
 BANK = (Path(__file__).parent / "fixtures" / "demo_bank_a.csv").read_bytes()
-FORM = {"label": "Demo Bank A", "kind": "bank", "last4": "1234"}
+FORM = {"label": "Demo Bank A", "kind": "bank", "corrected": "true"}
 
 
 @pytest.fixture
@@ -121,7 +121,7 @@ def test_two_statements_of_one_card_can_be_compared(full: TestClient) -> None:
     oct_id, nov_id = [
         s["id"]
         for s in statements
-        if s["account"] == "Demo Card A ••9876" and s["start"][:7] in ("2026-10", "2026-11")
+        if s["account"] == "Demo Card A" and s["start"][:7] in ("2026-10", "2026-11")
     ]
     body = full.get(f"/api/changes/statements?current={nov_id}&previous={oct_id}").json()
 
@@ -138,7 +138,7 @@ def test_two_statements_of_one_card_can_be_compared(full: TestClient) -> None:
         name = step["category"]
         assert total(nov_id, category=name) - total(oct_id, category=name) == Decimal(step["delta"])
 
-    other = next(s["id"] for s in statements if s["account"] == "Demo Card B ••5544")
+    other = next(s["id"] for s in statements if s["account"] == "Demo Card B")
     for current, previous in ((nov_id, nov_id), (nov_id, other), (nov_id, 9999)):
         url = f"/api/changes/statements?current={current}&previous={previous}"
         assert full.get(url).status_code == 400
@@ -167,8 +167,8 @@ def test_charge_totals_equal_the_transactions_behind_them(full: TestClient) -> N
 
 def test_recurring_says_which_card_pays(full: TestClient) -> None:
     paid = {r["merchant"]: r["account"] for r in full.get("/api/recurring").json()}
-    assert paid["NETFLIX SUBSCRIPTION"] == "Demo Card A ••9876"
-    assert paid["SPOTIFY PREMIUM"] == "Demo Card B ••5544"
+    assert paid["NETFLIX SUBSCRIPTION"] == "Demo Card A"
+    assert paid["SPOTIFY PREMIUM"] == "Demo Card B"
 
 
 def test_first_month_has_nothing_to_compare(full: TestClient) -> None:
@@ -211,7 +211,7 @@ def test_unreadable_files_get_a_helpful_state(client: TestClient) -> None:
 
 
 def test_bad_input_is_rejected(client: TestClient) -> None:
-    assert upload(client, BANK, last4="12").status_code == 422
+    assert upload(client, BANK, kind="loan").status_code == 422
     assert upload(client, BANK, total_due="lots").status_code == 400
     assert upload(client, b"x" * (11 * 1024 * 1024)).status_code == 413
     assert client.get("/api/overview?month=nope").status_code == 400

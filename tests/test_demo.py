@@ -36,7 +36,7 @@ def test_every_card_payment_and_own_transfer_is_matched(repo: Repo) -> None:
 
 def test_only_the_planted_statement_does_not_reconcile(repo: Repo) -> None:
     [bad] = service.unverified(repo)
-    assert bad["gap"] == "50.00" and bad["account"] == "Demo Card B ••5544"
+    assert bad["gap"] == "50.00" and bad["account"] == "Demo Card B"
 
 
 def test_emi_counts_instalments_only(repo: Repo) -> None:

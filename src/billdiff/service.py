@@ -28,7 +28,7 @@ from billdiff.core.match import find_transfer_pairs
 from billdiff.core.reconcile import reconcile_bank, reconcile_card
 from billdiff.core.types import AccountKind, ParsedStatement, Period, Reconciliation, Txn
 from billdiff.parsers import parse_file
-from billdiff.store.repo import Account, Repo, StoredStatement
+from billdiff.store.repo import Account, Repo, StoredStatement, free_name
 
 ZERO = Decimal("0.00")
 
@@ -82,6 +82,8 @@ class ImportReview:
     transfer_pairs: list[tuple[Txn, Txn]]
     warnings: list[str] = field(default_factory=list)
     already_imported: bool = False
+    named: bool = False  # the user typed or chose the account name
+    new_account: bool = True
 
     @property
     def duplicate_rows(self) -> int:
@@ -89,7 +91,7 @@ class ImportReview:
 
 
 def account_name(account: Account) -> str:
-    return f"{account.label} ••{account.last4}"
+    return account.label
 
 
 # --- importing -----------------------------------------------------------------------
@@ -100,30 +102,43 @@ def review_import(
     *,
     filename: str,
     data: bytes,
-    account_label: str,
-    account_kind: AccountKind,
-    last4: str,
+    account_label: str = "",
+    account_kind: AccountKind | None = None,
+    last4: str = "",
     mapping: dict[str, str] | None = None,
     period: Period | None = None,
     totals: CardTotals | None = None,
+    password: str = "",
 ) -> ImportReview:
-    if not re.fullmatch(r"[0-9]{4}", last4):
+    """Whatever is not given is read from the file. The password is used once and not kept.
+
+    Giving `totals`, even empty ones, means the user has seen the printed dues and corrected them.
+    """
+    if last4 and not re.fullmatch(r"[0-9]{4}", last4):
         raise ValueError("last4 must be four digits")
     file_hash = hashlib.sha256(data).hexdigest()
-    existing = _find_account(repo, account_kind, last4)
-    key = str(existing.id) if existing else "new"
     parsed = parse_file(
         filename,
         data,
-        account_key=key,
         account_label=account_label,
         kind=account_kind,
         last4=last4,
         mapping=mapping,
         remembered=repo.get_mapping,
+        password=password,
+    )
+    named = bool(account_label)
+    existing = _find_account(repo, parsed, named)
+    key = str(existing.id) if existing else "new"
+    label = parsed.account_label
+    if not named:
+        taken = {a.label for a in repo.accounts()}
+        label = account_name(existing) if existing else free_name(label, taken)
+    parsed = replace(
+        parsed, account_label=label, txns=[replace(t, account=key) for t in parsed.txns]
     )
     warnings = []
-    # A CSV only shows its rows, so the user may state the period it was exported for.
+    # A file may only show its rows, so the user can state the period it was exported for.
     if period is not None:
         outside = [t for t in parsed.txns if not period.start <= t.txn_date <= period.end]
         if outside:
@@ -139,11 +154,11 @@ def review_import(
     if parsed.mapping.get("positive_means") == "out" and mapping is None:
         warnings.append("Plain positive amounts were read as purchases. Check the preview.")
 
-    totals = totals or CardTotals()
+    totals = totals or CardTotals(parsed.previous_due, parsed.total_due, parsed.due_date)
     new_rows = _new_rows(repo, existing, parsed)
     if not new_rows:
         warnings.append("Every row is already in your ledger.")
-    kinds = {str(a.id): a.kind for a in repo.accounts()} | {key: account_kind}
+    kinds = {str(a.id): a.kind for a in repo.accounts()} | {key: parsed.kind}
     unlinked = [t for t in repo.ledger() if t.transfer_group is None] + new_rows
     fresh = {id(t) for t in new_rows}
     pairs = [
@@ -160,6 +175,8 @@ def review_import(
         transfer_pairs=pairs,
         warnings=warnings,
         already_imported=repo.has_file(file_hash),
+        named=named,
+        new_account=existing is None,
     )
 
 
@@ -173,8 +190,17 @@ def save_review(repo: Repo, review: ImportReview) -> int | None:
         return None
     parsed = review.parsed
     with repo.atomic():
-        new_rows = _new_rows(repo, _find_account(repo, parsed.kind, parsed.last4), parsed)
-        account_id = repo.ensure_account(parsed.account_label, parsed.kind, parsed.last4)
+        account = _find_account(repo, parsed, review.named)
+        new_rows = _new_rows(repo, account, parsed)
+        if account is None:
+            account_id = repo.add_account(parsed.account_label, parsed.kind, parsed.last4)
+        else:
+            account_id = account.id
+            label = parsed.account_label if review.named else account.label
+            taken = {a.last4 for a in repo.accounts() if a.kind == account.kind}
+            learn = parsed.last4 and not account.number_known and parsed.last4 not in taken
+            last4 = parsed.last4 if learn else account.last4
+            repo.update_account(account_id, label, last4)
         statement_id = repo.add_statement(
             account_id,
             parsed.period,
@@ -191,8 +217,18 @@ def save_review(repo: Repo, review: ImportReview) -> int | None:
     return statement_id
 
 
-def _find_account(repo: Repo, kind: AccountKind, last4: str) -> Account | None:
-    return next((a for a in repo.accounts() if a.kind == kind and a.last4 == last4), None)
+def _find_account(repo: Repo, parsed: ParsedStatement, named: bool) -> Account | None:
+    """The user's choice of name first, then the account number, then the bank's name."""
+    same_kind = [a for a in repo.accounts() if a.kind == parsed.kind]
+    by_name = next((a for a in same_kind if a.label == parsed.account_label), None)
+    if named and by_name:
+        return by_name
+    by_number = next((a for a in same_kind if parsed.last4 and a.last4 == parsed.last4), None)
+    if by_number:
+        return by_number
+    if by_name and not (parsed.last4 and by_name.number_known):
+        return by_name
+    return None
 
 
 def _new_rows(repo: Repo, account: Account | None, parsed: ParsedStatement) -> list[Txn]:
@@ -293,9 +329,7 @@ def account_coverage(repo: Repo) -> list[dict[str, object]]:
                 "status": "full" if full else "partial" if touched else "missing",
                 "verified": bool(touched) and all(s.reconciliation.verified for s in touched),
             }
-        out.append(
-            {"name": account_name(a), "kind": a.kind.value, "last4": a.last4, "months": cells}
-        )
+        out.append({"name": account_name(a), "kind": a.kind.value, "months": cells})
     return out
 
 

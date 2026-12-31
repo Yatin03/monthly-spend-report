@@ -75,11 +75,13 @@ def test_import_command_reviews_then_saves(
     monkeypatch.setattr(cli, "open_ledger", lambda: repo)
     source = tmp_path / "s.csv"
     source.write_text(STATEMENT)
-    answers = "Demo Bank\nbank\n1234\n2026-11-01:2026-11-30\n"
-    out = run.invoke(cli.app, ["import", str(source)], input=answers + "n\n")
+    out = run.invoke(cli.app, ["import", str(source)], input="y\nn\n")
     assert out.exit_code == 0 and "Verified" in out.output and repo.ledger() == []
-    run.invoke(cli.app, ["import", str(source)], input=answers + "y\n")
-    assert len(repo.ledger()) == 2
+    assert "6789" not in out.output and "3210" not in out.output
+    answers = "n\nDemo Bank\nbank\n2026-11-01:2026-11-30\ny\n"
+    run.invoke(cli.app, ["import", str(source)], input=answers)
+    assert len(repo.ledger()) == 2 and repo.accounts()[0].label == "Demo Bank"
+    assert repo.statements()[0].period.end.day == 30
 
 
 def test_browser_never_opens_an_address_it_may_have_saved(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -15,9 +15,7 @@ export interface Txn {
 }
 export interface AccountInfo {
   name: string;
-  label: string;
   kind: "bank" | "card";
-  last4: string;
 }
 export interface StatementInfo {
   id: number;

@@ -104,7 +104,7 @@ def test_excel_file_is_read() -> None:
 @pytest.mark.parametrize(
     ("name", "data", "message"),
     [
-        ("statement.pdf", b"%PDF-1.7 fake", "PDF statements"),
+        ("statement.pdf", b"%PDF-1.7 fake", "damaged"),
         ("photo.jpg", b"\xff\xd8\xff", "unsupported file type"),
         ("blob.csv", b"Date,\x00\x01", "binary"),
         ("big.csv", b"x" * (11 * 1024 * 1024), "larger than 10 MB"),

@@ -16,10 +16,10 @@ import uvicorn
 from billdiff import service
 from billdiff.anonymise import AnonymiseError, anonymise_file, anonymise_pdf, pdf_text
 from billdiff.core.money import MoneyError, format_inr, parse_amount
-from billdiff.core.types import AccountKind, Period
+from billdiff.core.types import AccountKind, Period, hide_numbers
 from billdiff.demo import load_demo
 from billdiff.ledger import LedgerError, open_ledger
-from billdiff.parsers import MAX_BYTES, UnsupportedFile, is_pdf
+from billdiff.parsers import MAX_BYTES, KindNeeded, UnsupportedFile, is_pdf
 from billdiff.parsers.pdf import PasswordNeeded
 from billdiff.parsers.table import TableError
 from billdiff.store.db import open_db
@@ -85,41 +85,18 @@ def import_files(
     """Review statement files one by one, then save the ones you accept."""
     repo = _ledger()
     for path in files:
-        typer.echo(f"\n{path.name}")
+        typer.echo(f"\n{hide_numbers(path.name)}")
         if path.stat().st_size > MAX_BYTES:
             typer.echo("  Skipped: file is larger than 10 MB", err=True)
             continue
-        known = repo.accounts()
-        for n, a in enumerate(known, start=1):
-            typer.echo(f"  {n}. {service.account_name(a)} ({a.kind.value})")
-        pick = typer.prompt("  Account number, or 0 for a new one", type=int) if known else 0
-        if 1 <= pick <= len(known):
-            label, kind, last4 = known[pick - 1].label, known[pick - 1].kind, known[pick - 1].last4
-        else:
-            label = typer.prompt("  Account name")
-            kind = typer.prompt("  bank or card", type=AccountKind)
-            last4 = typer.prompt("  Last 4 digits only", value_proc=_last4)
-        period = typer.prompt(
-            "  Period as 2026-11-01:2026-11-30 (Enter to use the rows' dates)",
-            default="",
-            show_default=False,
-            value_proc=_period,
-        )
-        totals = _ask_totals() if kind == AccountKind.CARD else None
         try:
-            review = service.review_import(
-                repo,
-                filename=path.name,
-                data=path.read_bytes(),
-                account_label=label,
-                account_kind=kind,
-                last4=last4,
-                period=period or None,
-                totals=totals,
-            )
+            review = _review(repo, path)
         except (UnsupportedFile, TableError) as exc:
             typer.echo(f"  Skipped: {exc}", err=True)
             typer.echo("  If the columns are unusual, map them in the dashboard's Import screen.")
+            continue
+        if review is None:
+            typer.echo("  Skipped.")
             continue
         if review.already_imported:
             typer.echo("  Already imported.")
@@ -130,10 +107,53 @@ def import_files(
             typer.echo("  Saved. Your original file was not copied.")
 
 
-def _last4(value: str) -> str:
-    if len(value) != 4 or not value.isascii() or not value.isdigit():
-        raise typer.BadParameter("give exactly four digits")
-    return value
+def _review(repo: Repo, path: Path) -> service.ImportReview | None:
+    """Reads what it can from the file, and asks only for what is missing or wrong."""
+    data, password, kind = path.read_bytes(), "", None
+    label, period, totals = "", None, None
+    while True:
+        try:
+            review = service.review_import(
+                repo,
+                filename=path.name,
+                data=data,
+                account_label=label,
+                account_kind=kind,
+                period=period,
+                totals=totals,
+                password=password,
+            )
+        except PasswordNeeded:
+            if password:
+                typer.echo("  That password does not open this PDF.", err=True)
+            password = typer.prompt("  PDF password (Enter to skip)", "", True, show_default=False)
+            if not password:
+                return None
+            continue
+        except KindNeeded:
+            kind = typer.prompt("  bank or card", type=AccountKind)
+            continue
+        if review.already_imported or label:
+            return review
+        parsed = review.parsed
+        typer.echo(f"  Account     {parsed.account_label} ({parsed.kind.value})")
+        typer.echo(f"  Period      {parsed.period.start} to {parsed.period.end}")
+        if typer.confirm("  Is this right?", default=True):
+            return review
+        for a in repo.accounts():
+            typer.echo(f"    {a.label} ({a.kind.value})")
+        label = hide_numbers(typer.prompt("  Account name", default=parsed.account_label))
+        kind = typer.prompt("  bank or card", type=AccountKind, default=parsed.kind)
+        period = (
+            typer.prompt(
+                "  Period as 2026-11-01:2026-11-30 (Enter to keep it)",
+                default="",
+                show_default=False,
+                value_proc=_period,
+            )
+            or None
+        )
+        totals = _ask_totals() if kind == AccountKind.CARD else None
 
 
 def _period(value: str | Period) -> Period | str:
@@ -192,7 +212,7 @@ def _show(review: service.ImportReview) -> None:
         typer.echo(f"  Note        {warning}")
     for t in review.new_rows[:5]:
         money = format_inr(t.amount) if t.currency == "INR" else f"{t.currency} {t.amount}"
-        typer.echo(f"    {t.txn_date}  {money:>16}  {t.description[:60]}")
+        typer.echo(f"    {t.txn_date}  {money:>16}  {hide_numbers(t.description)[:60]}")
 
 
 @app.command()

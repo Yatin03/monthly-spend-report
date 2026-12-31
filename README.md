@@ -37,8 +37,9 @@ billdiff --demo
 For the best result, import every account for at least two full months. BillDiff compares complete
 months only.
 
-Add as many statement files at once as you like. For several months of one account, fill in its
-details once and choose **Use this account for every file**.
+Add as many statement files at once as you like. BillDiff reads each one straight away and fills in
+the bank, account type and dates. It asks only for what the file does not say, and you can correct
+anything before you save.
 
 The Overview answers four questions:
 
@@ -56,10 +57,14 @@ The Overview answers four questions:
 | CSV and TXT from any bank | Supported. Unusual columns can be mapped once and are remembered |
 | Excel `.xlsx` from any bank | Supported, first sheet only |
 | Excel `.xls` | Not supported. Save it as `.xlsx` or CSV |
-| PDF | Cannot be imported yet. `billdiff anonymise` reads text PDFs, including locked ones |
+| PDF with text, locked or not | Supported when it has a table of transactions. Check the review: layouts differ |
+| Scanned PDF | Not supported |
 
-Card exports rarely include the total due. Type the previous due, total due and due date while
-importing to check the statement and see what you owe.
+PDF card statements print the dues, and BillDiff reads them. CSV and Excel exports rarely do. Type
+them under **Change the name, type or dates** to check the statement and see what you owe.
+
+If a PDF is not read correctly, `billdiff anonymise <file>` makes a fake copy with the same layout
+that is safe to share once you have checked it.
 
 ## How the money is counted
 
@@ -79,8 +84,9 @@ importing to check the statement and see what you owe.
 - The database is encrypted with SQLCipher. Its key is in your macOS Keychain. If you lose that
   key, the data cannot be recovered.
 - Statement files are read once and not kept.
-- Long numbers in descriptions, such as account, card and phone numbers, are cut to their last
-  four digits.
+- Account, card and phone numbers are never shown, exported or logged. The encrypted database keeps
+  only their last four digits, to tell your accounts apart.
+- PDF passwords are used to open the file and are never saved.
 - Logs hold counts only.
 - An exported CSV is not encrypted. Look after it.
 
@@ -92,9 +98,10 @@ details are left out. If the PDF is locked, you are asked for its password, whic
 
 Bank wording for fees lives in `src/billdiff/core/fees.py`; add yours if one is missed.
 
-CSV and Excel need no code. If the columns are not recognised, map them on the Import screen. To
+CSV, Excel and most text PDFs need no code. If the columns are not recognised, map them on the Import screen. To
 make a layout work for everyone, add its column names to `_KEYWORDS` in
-`src/billdiff/parsers/table.py` and a fictional sample to `tests/fixtures`.
+`src/billdiff/parsers/table.py` and a fictional sample to `tests/test_statements.py`. Bank names are
+in `src/billdiff/parsers/identify.py`, and PDF tables are read in `src/billdiff/parsers/pdftable.py`.
 
 A parser turns a file's bytes into a `ParsedStatement` (`src/billdiff/core/types.py`), with signed
 `Decimal` amounts where money out is negative. It does not match, categorise or save anything.

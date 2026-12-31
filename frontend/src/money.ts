@@ -43,3 +43,9 @@ export function periodName(start: string, end: string): string {
 export function share(part: bigint, total: bigint): number | null {
   return part > 0n && total >= part ? Number((part * 200n + total) / (total * 2n)) : null;
 }
+
+/** A file name as it may be shown: banks put the account or card number in it. */
+export const fileTitle = (name: string) =>
+  name
+    .replace(/(?:[\dXx*•]{4}[ -]){2,}[\dXx*•]{1,4}|[Xx*•]{2,}[ _-]?\d+|\d{5,}/g, "…")
+    .replace(/(?<!\d)(?!(?:19|20)\d\d)\d{4}(?!\d)/g, "…");

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 
 FORMATS = (
@@ -17,7 +18,11 @@ FORMATS = (
     "%d %b %y",
     "%d %B %Y",
     "%Y-%m-%d",
+    "%b %d %Y",
+    "%B %d %Y",
 )
+
+_TIME = re.compile(r"[ T]\d{1,2}:\d{2}(:\d{2})?( ?[AP]M)?$", re.IGNORECASE)
 
 
 class DateError(ValueError):
@@ -25,7 +30,7 @@ class DateError(ValueError):
 
 
 def parse_date(text: str) -> date:
-    value = " ".join(text.strip().split())
+    value = _TIME.sub("", " ".join(text.split()))
     for fmt in FORMATS:
         try:
             return datetime.strptime(value, fmt).date()

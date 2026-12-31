@@ -34,15 +34,15 @@ test("from what changed, to its transactions, to importing and correcting", asyn
   const compare = page.getByRole("group", { name: "What to compare" });
   await compare.getByRole("combobox", { name: "Compare with" }).selectOption("2026-08");
   await expect(page.getByText(/compared with Aug 2026/)).toBeVisible();
-  await compare.getByRole("combobox", { name: "Compare", exact: true }).selectOption("Demo Card B ••5544");
-  await expect(page.getByRole("heading", { name: /with Demo Card B ••5544$/ })).toBeVisible();
+  await compare.getByRole("combobox", { name: "Compare", exact: true }).selectOption("Demo Card B");
+  await expect(page.getByRole("heading", { name: /with Demo Card B$/ })).toBeVisible();
   await expect(page.getByText(/compared with 1 Nov to 30 Nov 2026/)).toBeVisible();
   await expect(page.getByText("Not verified: 1 Dec to 31 Dec 2026")).toBeVisible();
 
   // The biggest category opens to show which card paid.
   const most = page.getByRole("region", { name: "Where you spent the most" });
   await most.getByRole("button", { name: /show transactions for Groceries/ }).click();
-  await expect(dialog).toContainText("Paid with Demo Card A ••9876");
+  await expect(dialog).toContainText("Paid with Demo Card A");
   await page.keyboard.press("Escape");
   const paid = page.getByRole("region", { name: "Which card or account paid" });
   await expect(paid.getByRole("listitem")).toHaveCount(3);
@@ -73,29 +73,46 @@ test("from what changed, to its transactions, to importing and correcting", asyn
   await page
     .getByLabel("Statement files")
     .setInputFiles({ name: "jan.csv", mimeType: "text/csv", buffer: Buffer.from(JANUARY) });
-  await page.getByRole("button", { name: "Check file" }).click();
+  // It is read at once and names itself; the bank is unknown, so the name is corrected here.
   await expect(page.getByText("Verified: the statement adds up")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Bank account" })).toBeVisible();
+  await page.getByText("Change the name, type or dates").click();
+  await page.getByLabel("Or a saved account").selectOption("Demo Bank A");
+  await page.getByRole("button", { name: "Update", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Demo Bank A" })).toBeVisible();
   await page.getByRole("button", { name: "use the full month" }).click();
   await expect(page.getByText("1 Jan 2027 to 31 Jan 2027")).toBeVisible();
   await page.getByRole("button", { name: "Save statement" }).click();
   await expect(page.getByText("Saved 1 statement")).toBeVisible();
 
-  // Several files at once: the account is typed once, then all are checked and saved together.
+  // Several files at once: what they do not say is asked once, then all are saved together.
   const month = (m: string) => ({
-    name: `feb-${m}.csv`,
+    name: `HDFC_50100123456789_${m}.csv`,
     mimeType: "text/csv",
     buffer: Buffer.from(`Date,Narration,Amount\n0${m}/02/2027,LANTERN TEA ${m},-${m}0.00\n`),
   });
   await page.getByLabel("Statement files").setInputFiles([month("1"), month("2"), month("3")]);
-  const first = page.getByRole("region", { name: "feb-1.csv" });
-  await first.getByRole("combobox", { name: "Account" }).selectOption("New account");
-  await first.getByLabel("Account name").fill("Lantern Bank");
-  await first.getByLabel("Last 4 digits").fill("4321");
-  await first.getByRole("button", { name: "Use this account for every file" }).click();
-  await page.getByRole("button", { name: "Check all 3 files" }).click();
+  await expect(page.getByText("Is this a bank account or a credit card?")).toHaveCount(3);
+  const first = page.getByRole("region", { name: "HDFC_…_1.csv" });
+  await first.getByLabel("Same for 2 other files").check();
+  await first.getByRole("button", { name: "Bank account" }).click();
   await expect(page.getByText("3 files, 3 ready to save")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "HDFC Bank" })).toHaveCount(3);
+  await expect(page.locator("body")).not.toContainText("6789");
   await page.getByRole("button", { name: "Save all 3" }).click();
   await expect(page.getByText("Saved 3 statements")).toBeVisible();
+
+  // A locked PDF asks for its password, then its card number finds the saved card.
+  await page.getByLabel("Statement files").setInputFiles("../tests/fixtures/demo_locked_card.pdf");
+  const locked = page.getByRole("region", { name: "demo_locked_card.pdf" });
+  await locked.getByLabel("PDF password").fill("nope");
+  await page.keyboard.press("Enter");
+  await expect(locked).toContainText("That password did not open this file");
+  await locked.getByLabel("PDF password").fill("open sesame");
+  await page.keyboard.press("Enter");
+  await expect(locked.getByRole("heading", { name: "Demo Card A" })).toBeVisible();
+  await expect(locked).toContainText("Verified: the statement adds up");
+  await locked.getByRole("button", { name: "Remove" }).click();
 
   // Correct a category from the transactions list.
   await page.getByRole("link", { name: "Transactions" }).click();

@@ -24,9 +24,10 @@ from billdiff.core.categorise import DEFAULT_RULES, PEOPLE, UNCATEGORISED
 from billdiff.core.classify import SPEND_KINDS, spending_amount
 from billdiff.core.compare import Waterfall
 from billdiff.core.money import MoneyError, parse_amount
-from billdiff.core.types import AccountKind, Period
+from billdiff.core.types import AccountKind, Period, hide_numbers
 from billdiff.export import transactions_csv
-from billdiff.parsers import MAX_BYTES, UnsupportedFile, read_rows
+from billdiff.parsers import MAX_BYTES, KindNeeded, UnsupportedFile, is_pdf, read_rows
+from billdiff.parsers.pdf import PasswordNeeded
 from billdiff.parsers.table import ROLES, TableError
 from billdiff.store.repo import Repo
 from billdiff.web.security import LocalOnlyMiddleware
@@ -89,13 +90,7 @@ def create_app(
             "complete_months": complete,
             "categories": sorted(names),
             "accounts": [
-                {
-                    "name": service.account_name(a),
-                    "label": a.label,
-                    "kind": a.kind,
-                    "last4": a.last4,
-                }
-                for a in repo.accounts()
+                {"name": service.account_name(a), "kind": a.kind} for a in repo.accounts()
             ],
             "statements": [
                 {
@@ -232,7 +227,8 @@ def create_app(
                 or (statement and not any(service.in_statement(r, s) for s in statements))
                 or (
                     q
-                    and q.upper() not in f"{r.txn.description} {r.txn.note} {r.txn.amount}".upper()
+                    and q.upper()
+                    not in f"{hide_numbers(r.txn.description)} {r.txn.note} {r.txn.amount}".upper()
                 )
                 or (spend and r.kind not in SPEND_KINDS)
             ):
@@ -387,21 +383,24 @@ def create_app(
     @app.post("/api/import/review")
     async def import_review(
         file: UploadFile = File(...),  # noqa: B008 - how FastAPI declares an upload
-        label: str = Form(..., min_length=1, max_length=60),
-        kind: AccountKind = Form(...),  # noqa: B008
-        last4: str = Form(..., pattern=r"^[0-9]{4}$"),
+        label: str = Form("", max_length=60),
+        kind: AccountKind | None = Form(None),  # noqa: B008
+        corrected: bool = Form(False),
         period_start: str = Form(""),
         period_end: str = Form(""),
         previous_due: str = Form(""),
         total_due: str = Form(""),
         due_date: str = Form(""),
         mapping: str = Form(""),
+        password: str = Form("", max_length=200),
     ) -> dict[str, Any]:
+        """Reads what it can from the file. `corrected` means the dates and dues sent here are
+        the user's own, so an empty one stays empty instead of being read from the file."""
         name, data = file.filename or "upload", await file.read(MAX_BYTES + 1)
         try:
             period = (
                 Period(date.fromisoformat(period_start), date.fromisoformat(period_end))
-                if period_start and period_end
+                if corrected and period_start and period_end
                 else None
             )
             if period and period.start > period.end:
@@ -419,17 +418,25 @@ def create_app(
                 repo,
                 filename=name,
                 data=data,
-                account_label=label.strip(),
+                account_label=hide_numbers(label.strip()) if label.strip() else "",
                 account_kind=kind,
-                last4=last4,
                 mapping=columns,
                 period=period,
-                totals=totals,
+                totals=totals if corrected else None,
+                password=password,
             )
+        except PasswordNeeded:
+            return {"status": "needs_password", "wrong": bool(password)}
+        except KindNeeded as exc:
+            return {"status": "needs_kind", "message": str(exc)}
         except UnsupportedFile as exc:
             return {"status": "unsupported", "message": str(exc)}
         except TableError as exc:
-            return {"status": "needs_mapping", "message": str(exc), "table": _sample(name, data)}
+            table = _sample(name, data, password)
+            if is_pdf(data) and not table:
+                return {"status": "unsupported", "message": str(exc)}
+            message = hide_numbers(str(exc))
+            return {"status": "needs_mapping", "message": message, "table": table}
         now = time.monotonic()
         for token in [t for t, (at, _) in pending.items() if now - at > REVIEW_TTL_SECONDS]:
             del pending[token]
@@ -437,7 +444,7 @@ def create_app(
             raise HTTPException(429, "too many unsaved files; save or cancel some first")
         pending[review.token] = (now, review)
         log.info("statement reviewed: %d rows", len(review.parsed.txns))
-        return {"status": "ready", **_review(review), "table": _sample(name, data)}
+        return {"status": "ready", **_review(review), "table": _sample(name, data, password)}
 
     @app.post("/api/import/commit")
     async def import_commit(body: CommitBody) -> dict[str, int]:
@@ -515,9 +522,10 @@ def _mapping(text: str) -> dict[str, str] | None:
     return {str(k): str(v) for k, v in raw.items() if v}
 
 
-def _sample(name: str, data: bytes) -> list[list[str]]:
+def _sample(name: str, data: bytes, password: str) -> list[list[str]]:
     try:
-        return [row for row in read_rows(name, data)[:40] if any(c.strip() for c in row)][:15]
+        rows = [r for r in read_rows(name, data, password)[:40] if any(c.strip() for c in r)]
+        return [[hide_numbers(c) for c in row] for row in rows[:15]]
     except (UnsupportedFile, TableError):
         return []
 
@@ -527,7 +535,7 @@ def _txn(r: service.LedgerRow) -> dict[str, Any]:
         "id": r.id,
         "date": r.txn.txn_date.isoformat(),
         "account": r.account_label,
-        "description": r.txn.description,
+        "description": hide_numbers(r.txn.description),
         "amount": str(r.txn.amount),
         "currency": r.txn.currency,
         "category": r.txn.category,
@@ -540,10 +548,20 @@ def _txn(r: service.LedgerRow) -> dict[str, Any]:
     }
 
 
+def _text(value: Decimal | date | None) -> str:
+    return "" if value is None else str(value)
+
+
 def _review(review: service.ImportReview) -> dict[str, Any]:
     rec, parsed = review.reconciliation, review.parsed
     return {
         "token": review.token,
+        "account": parsed.account_label,
+        "kind": parsed.kind,
+        "new_account": review.new_account,
+        "previous_due": _text(review.totals.previous_due),
+        "total_due": _text(review.totals.total_due),
+        "due_date": _text(review.totals.due_date),
         "period": {"start": parsed.period.start.isoformat(), "end": parsed.period.end.isoformat()},
         "rows": len(parsed.txns),
         "new_rows": len(review.new_rows),
@@ -561,7 +579,7 @@ def _review(review: service.ImportReview) -> dict[str, Any]:
         "preview": [
             {
                 "date": t.txn_date.isoformat(),
-                "description": t.description,
+                "description": hide_numbers(t.description),
                 "amount": str(t.amount),
                 "currency": t.currency,
             }

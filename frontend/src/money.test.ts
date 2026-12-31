@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { dayName, format, fromPaise, periodName, share, toPaise } from "./money";
+import { fileTitle, dayName, format, fromPaise, periodName, share, toPaise } from "./money";
 import { foldSmall, layout } from "./steps";
 
 test("Indian grouping matches the Python formatter", () => {
@@ -53,4 +53,11 @@ test("each bar starts where the last one ended", () => {
   expect(bars[2]!.left).toBeCloseTo(bars[1]!.left);
   expect(bars[2]!.left + bars[2]!.width).toBeCloseTo(end);
   expect(bars.map((b) => b.up)).toEqual([true, false, true]);
+});
+
+test("file names are shown without account or card numbers", () => {
+  expect(fileTitle("HDFCBank_50100123456789_nov.xlsx")).toBe("HDFCBank_…_nov.xlsx");
+  expect(fileTitle("card XX1234 2026-11.pdf")).toBe("card … 2026-11.pdf");
+  expect(fileTitle("4321 5678 9012 3456.pdf")).toBe("….pdf");
+  expect(fileTitle("card-9876.csv")).toBe("card-….csv");
 });

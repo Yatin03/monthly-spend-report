@@ -54,6 +54,7 @@ _KEYWORDS: dict[str, tuple[str, ...]] = {
     "currency": ("currency", "ccy"),
     "balance": ("closing balance", "running balance", "balance"),
 }
+_BOTH = re.compile(r"(?:withdrawal|debit).*(?:deposit|credit)")
 
 
 class TableError(ValueError):
@@ -70,6 +71,7 @@ class TableResult:
     signature: str
     headers: list[str]
     skipped_rows: int
+    loose: list[list[str]]  # the skipped lines after the header: totals and footers
 
 
 def _norm(header: str) -> str:
@@ -86,7 +88,11 @@ def auto_mapping(headers: list[str]) -> dict[str, str]:
     """Map roles to header names. Exact keyword matches first, then substring."""
     normalised = {_norm(h): h for h in headers if h and h.strip()}
     mapping: dict[str, str] = {}
+    if both := next((h for n, h in normalised.items() if _BOTH.search(n)), None):
+        mapping["amount"] = both  # one column for money out and in, with Dr or Cr on each row
     for role, words in _KEYWORDS.items():
+        if role in mapping:
+            continue
         for word in words:
             if word in normalised and normalised[word] not in mapping.values():
                 mapping[role] = normalised[word]
@@ -130,6 +136,12 @@ def _row_with_headers(rows: list[list[str]], wanted: set[str]) -> int:
     raise TableError("the mapped column names are not in the first 40 rows")
 
 
+def header_index(rows: list[list[str]], mapping: dict[str, str] | None) -> int:
+    if mapping:
+        return _row_with_headers(rows, {v for k, v in mapping.items() if k in ROLES})
+    return find_header_row(rows)
+
+
 def _cell(row: list[str], headers: list[str], name: str | None) -> str:
     if name is None:
         return ""
@@ -141,7 +153,7 @@ def _cell(row: list[str], headers: list[str], name: str | None) -> str:
 
 
 def _amount_or_none(text: str) -> Decimal | None:
-    return parse_amount(text) if text else None
+    return None if text in {"", "-", "\u2013", "\u2014"} else parse_amount(text)
 
 
 def parse_table(
@@ -154,10 +166,7 @@ def parse_table(
     """Read rows into transactions. Raises TableError with the row number when a row is damaged."""
     if not rows:
         raise TableError("file is empty")
-    if mapping:
-        head_index = _row_with_headers(rows, {v for k, v in mapping.items() if k in ROLES})
-    else:
-        head_index = find_header_row(rows)
+    head_index = header_index(rows, mapping)
     headers = rows[head_index]
     mapping = dict(mapping or auto_mapping(headers))
     missing = [r for r in ("date", "description") if r not in mapping]
@@ -169,22 +178,29 @@ def parse_table(
 
     txns: list[Txn] = []
     balances: list[Decimal | None] = []
-    skipped = 0
+    loose: list[list[str]] = []
+    no_amount = 0
     for number, row in enumerate(body, start=head_index + 2):
         if not any(c.strip() for c in row):
             continue
         raw_date = _cell(row, headers, mapping.get("date"))
         if not any(ch.isdigit() for ch in raw_date):
-            skipped += 1  # totals, separators and footers; reconciliation catches a real loss
+            loose.append(row)  # totals and footers; reconciliation catches a real loss
             continue
         try:
             txn_date = parse_date(raw_date)
+        except DateError as exc:
+            if not any(_cell(row, headers, mapping.get(r)) for r in ("amount", "debit", "credit")):
+                loose.append(row)  # a footer with digits in it, such as an address
+                continue
+            raise TableError(f"damaged row {number}: {exc}") from exc
+        try:
             amount = _row_amount(row, headers, mapping)
             balance = _amount_or_none(_cell(row, headers, mapping.get("balance")))
-        except (DateError, MoneyError) as exc:
+        except MoneyError as exc:
             raise TableError(f"damaged row {number}: {exc}") from exc
         if amount is None:
-            skipped += 1  # a dated line with no amount, such as a balance brought forward
+            no_amount += 1  # a dated line with no amount, such as a balance brought forward
             continue
         text = mask_long_numbers(_cell(row, headers, mapping.get("description")))
         currency = _currency(row, headers, mapping)
@@ -213,7 +229,8 @@ def parse_table(
         mapping=mapping,
         signature=header_signature(headers),
         headers=[h for h in headers if h.strip()],
-        skipped_rows=skipped,
+        skipped_rows=len(loose) + no_amount,
+        loose=loose,
     )
 
 
@@ -226,9 +243,13 @@ def _chains(amounts: list[Decimal], balances: list[Decimal | None]) -> bool:
 def _positive_means(body: list[list[str]], headers: list[str], mapping: dict[str, str]) -> str:
     """Card exports differ: most lines are purchases, so the commoner plain sign means money out."""
     cells = [_cell(r, headers, mapping["amount"]) for r in body]
-    plain = [c for c in cells if c and not c.lower().endswith(("cr", "dr"))]
+    plain = [c for c in cells if c and not _marked(c)]
     negatives = sum(1 for c in plain if c.startswith(("-", "\u2212", "(")))
     return "out" if len(plain) - negatives > negatives else "in"
+
+
+def _marked(amount: str) -> bool:
+    return amount.lower().rstrip(").").endswith(("cr", "dr"))
 
 
 def _currency(row: list[str], headers: list[str], mapping: dict[str, str]) -> str:
@@ -253,7 +274,7 @@ def _row_amount(row: list[str], headers: list[str], mapping: dict[str, str]) -> 
         return -abs(value)
     if indicator.startswith("C"):
         return abs(value)
-    has_suffix = raw.lower().endswith(("cr", "dr"))
+    has_suffix = _marked(raw)
     return -value if mapping.get(POSITIVE) == "out" and not has_suffix else value
 
 
@@ -265,7 +286,9 @@ def excel_rows(data: bytes, max_rows: int = 100_000) -> list[list[str]]:
                 raise TableError("the Excel file is too large once unpacked")
         workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         rows: list[list[str]] = []
-        for raw in workbook.worksheets[0].iter_rows(values_only=True):
+        sheet = workbook.worksheets[0]
+        sheet.reset_dimensions()  # some banks write a wrong size, which would hide rows
+        for raw in sheet.iter_rows(values_only=True):
             if len(rows) >= max_rows:
                 raise TableError(f"more than {max_rows} rows")
             rows.append([_excel_text(v) for v in raw])

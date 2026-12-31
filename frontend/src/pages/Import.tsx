@@ -1,7 +1,7 @@
-import { FileText, Upload } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
+import { CreditCard, FileText, Landmark, Upload } from "lucide-react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { post } from "../api";
-import { dayName } from "../money";
+import { dayName, fileTitle } from "../money";
 import { Amount, Notice, Status, useApp } from "../ui";
 
 interface Preview {
@@ -11,62 +11,77 @@ interface Preview {
   currency: string;
 }
 type Mapping = Record<string, string>;
+type Kind = "bank" | "card";
+interface Ready {
+  status: "ready";
+  token: string;
+  account: string;
+  kind: Kind;
+  new_account: boolean;
+  previous_due: string;
+  total_due: string;
+  due_date: string;
+  period: { start: string; end: string };
+  rows: number;
+  new_rows: number;
+  duplicate_rows: number;
+  already_imported: boolean;
+  verified: boolean;
+  gap: string | null;
+  reason: string;
+  transfers: number;
+  mapping: Mapping;
+  headers: string[];
+  warnings: string[];
+  preview: Preview[];
+  table: string[][];
+}
 type Result =
   | { status: "unsupported"; message: string }
+  | { status: "needs_password"; wrong: boolean }
+  | { status: "needs_kind"; message: string }
   | { status: "needs_mapping"; message: string; table: string[][] }
-  | {
-      status: "ready";
-      token: string;
-      period: { start: string; end: string };
-      rows: number;
-      new_rows: number;
-      duplicate_rows: number;
-      already_imported: boolean;
-      verified: boolean;
-      gap: string | null;
-      reason: string;
-      transfers: number;
-      mapping: Mapping;
-      headers: string[];
-      warnings: string[];
-      preview: Preview[];
-      table: string[][];
-    };
+  | Ready;
+/** What the user corrected. Until then everything is read from the file. */
 interface Details {
-  account: string; // an existing account's name, or "" for a new one
   label: string;
-  kind: "bank" | "card";
-  last4: string;
+  kind: Kind;
   period_start: string;
   period_end: string;
   previous_due: string;
   total_due: string;
   due_date: string;
 }
-interface Item {
+interface Choices {
+  kind?: Kind;
+  password?: string; // kept on this page only, and gone once the file is saved or removed
+  mapping?: Mapping;
+  details?: Details;
+}
+interface Item extends Choices {
   id: number;
   file: File;
-  details: Details;
   busy: boolean;
   error: string;
   result?: Result;
 }
 
-const BLANK: Details = {
-  account: "",
-  label: "",
-  kind: "bank",
-  last4: "",
-  period_start: "",
-  period_end: "",
-  previous_due: "",
-  total_due: "",
-  due_date: "",
-};
+const KINDS = { bank: "Bank account", card: "Credit card" };
+const detailsOf = (r: Ready): Details => ({
+  label: r.account,
+  kind: r.kind,
+  period_start: r.period.start,
+  period_end: r.period.end,
+  previous_due: r.previous_due,
+  total_due: r.total_due,
+  due_date: r.due_date,
+});
+const isReady = (i: Item): i is Item & { result: Ready } =>
+  i.result?.status === "ready" && !i.busy && !i.result.already_imported;
 let nextId = 1;
 
 export function ImportPage() {
-  const { meta, refresh } = useApp();
+  const { refresh } = useApp();
   const [items, setItems] = useState<Item[]>([]);
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
@@ -75,31 +90,29 @@ export function ImportPage() {
   const update = (id: number, change: Partial<Item>) =>
     setItems((all) => all.map((i) => (i.id === id ? { ...i, ...change } : i)));
 
-  function add(files: FileList | null) {
+  async function add(files: FileList | null) {
     if (!files) return;
-    const first = meta.accounts[0];
-    const start: Details = first ? { ...BLANK, account: first.name, ...pick(first) } : BLANK;
-    const added = [...files].map((file) => ({
-      id: nextId++,
-      file,
-      details: { ...start },
-      busy: false,
-      error: "",
-    }));
+    const added: Item[] = [...files].map((file) => ({ id: nextId++, file, busy: true, error: "" }));
     setMessage("");
     setItems((all) => [...all, ...added]);
+    for (const item of added) await check(item);
   }
 
-  async function check(item: Item, mapping?: Mapping, details = item.details) {
-    update(item.id, { busy: true, error: "", details });
+  async function check(item: Item, choices: Choices = {}) {
+    const { kind, password, mapping, details } = { ...item, ...choices };
+    update(item.id, { ...choices, busy: true, error: "" });
     if (item.result?.status === "ready")
       await post("import/cancel", { tokens: [item.result.token] }).catch(() => {});
     const body = new FormData();
     body.set("file", item.file);
-    const { account: _, ...fields } = details;
-    for (const [key, value] of Object.entries(fields))
-      body.set(key, key.endsWith("due") ? value.replace(/,/g, "") : value);
+    if (kind) body.set("kind", kind);
+    if (password) body.set("password", password);
     if (mapping) body.set("mapping", JSON.stringify(mapping));
+    if (details) {
+      body.set("corrected", "true");
+      for (const [key, value] of Object.entries(details))
+        body.set(key, key.endsWith("due") ? value.replace(/,/g, "") : value);
+    }
     try {
       update(item.id, { result: await post<Result>("import/review", body), busy: false });
     } catch (e) {
@@ -107,25 +120,9 @@ export function ImportPage() {
     }
   }
 
-  /** Several months of one account are the usual case, so its details are typed once. */
-  function copyAccount({ account, label, kind, last4 }: Details) {
-    setItems((all) =>
-      all.map((i) =>
-        i.result?.status === "ready"
-          ? i
-          : { ...i, details: { ...i.details, account, label, kind, last4 } },
-      ),
-    );
-  }
-
-  async function checkAll() {
-    const incomplete = waiting.filter((i) => !hasAccount(i.details));
-    setMessage(
-      incomplete.length > 0
-        ? `Add the account name and last 4 digits for: ${incomplete.map((i) => i.file.name).join(", ")}.`
-        : "",
-    );
-    for (const item of waiting) if (hasAccount(item.details)) await check(item);
+  /** Answers one file's question, and the same question on the other files when asked to. */
+  async function answer(item: Item, choices: Choices, others: Item[]) {
+    for (const i of [item, ...others]) await check(i, choices);
   }
 
   function remove(item: Item) {
@@ -134,15 +131,16 @@ export function ImportPage() {
     setItems((all) => all.filter((i) => i.id !== item.id));
   }
 
-  const waiting = items.filter((i) => !i.result && !i.busy);
-  const ready = items.filter((i) => i.result?.status === "ready" && !i.result.already_imported);
+  const ready = items.filter(isReady);
+  const reading = items.filter((i) => i.busy).length;
 
   async function save() {
     setSaving(true);
-    const tokens = ready.map((i) => (i.result as Extract<Result, { status: "ready" }>).token);
     try {
+      const tokens = ready.map((i) => i.result.token);
       const { saved } = await post<{ saved: number }>("import/commit", { tokens });
-      setItems((all) => all.filter((i) => !ready.includes(i)));
+      const done = new Set(ready.map((i) => i.id));
+      setItems((all) => all.filter((i) => !done.has(i.id)));
       setMessage(`Saved ${saved} ${saved === 1 ? "statement" : "statements"}. No file was kept.`);
       refresh();
     } catch (e) {
@@ -156,8 +154,8 @@ export function ImportPage() {
     <div className="space-y-5">
       <section className="panel">
         <p className="text-soft">
-          Add as many CSV or Excel statements as you like, from different banks and cards. You
-          review each one before anything is saved.
+          Add as many PDF, Excel or CSV statements as you like. BillDiff finds the bank, the dates
+          and the transactions, and shows you each one before anything is saved.
         </p>
         <div
           onDragOver={(e) => e.preventDefault()}
@@ -178,7 +176,7 @@ export function ImportPage() {
             ref={input}
             type="file"
             multiple
-            accept=".csv,.txt,.xlsx"
+            accept=".pdf,.xlsx,.csv,.txt"
             className="sr-only"
             tabIndex={-1}
             aria-label="Statement files"
@@ -190,159 +188,225 @@ export function ImportPage() {
         </div>
       </section>
 
-      {items.map((item) => (
-        <section key={item.id} className="panel" aria-label={item.file.name}>
-          <div className="flex items-start justify-between gap-4">
-            <h2 className="flex min-w-0 items-center gap-2">
-              <FileText size={18} aria-hidden="true" className="shrink-0 text-soft" />
-              <span className="min-w-0 break-all">{item.file.name}</span>
-            </h2>
-            <button type="button" className="btn" onClick={() => remove(item)}>
-              Remove
-            </button>
-          </div>
-          <DetailsForm
-            item={item}
-            onChange={(details) => update(item.id, { details })}
-            onCheck={() => check(item)}
-            onCopy={items.length > 1 ? () => copyAccount(item.details) : undefined}
-          />
-          {item.error && (
-            <p role="alert" className="mt-4 font-medium text-warn">
-              {item.error}
-            </p>
-          )}
-          {item.result && !item.busy && (
-            <Outcome
-              item={item}
-              result={item.result}
-              onMap={(mapping) => check(item, mapping)}
-              onPeriod={(start, end) =>
-                check(
-                  item,
-                  item.result?.status === "ready" ? item.result.mapping : undefined,
-                  { ...item.details, period_start: start, period_end: end },
-                )
-              }
-            />
-          )}
-        </section>
-      ))}
+      {items.map((item) => {
+        const { result } = item;
+        const same = items.filter(
+          (i) => i.id !== item.id && !i.busy && i.result?.status === result?.status,
+        );
+        const known = result?.status === "ready" ? result : undefined;
+        const Icon = !known ? FileText : known.kind === "card" ? CreditCard : Landmark;
+        return (
+          <section key={item.id} className="panel" aria-label={fileTitle(item.file.name)}>
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <h2 className="flex items-center gap-2">
+                  <Icon size={18} aria-hidden="true" className="shrink-0 text-soft" />
+                  <span className="min-w-0 break-words">
+                    {known ? known.account : fileTitle(item.file.name)}
+                  </span>
+                </h2>
+                {known && (
+                  <p className="mt-1 text-sm wrap-anywhere text-soft">
+                    {KINDS[known.kind]}
+                    {known.new_account && ", new"} · {fileTitle(item.file.name)}
+                  </p>
+                )}
+              </div>
+              <button type="button" className="btn" onClick={() => remove(item)}>
+                Remove
+              </button>
+            </div>
+            {item.busy && (
+              <p role="status" className="mt-4 text-sm text-soft">
+                Reading file…
+              </p>
+            )}
+            {item.error && (
+              <p role="alert" className="mt-4 font-medium text-warn">
+                {item.error}
+              </p>
+            )}
+            {result && !item.busy && (
+              <div className="mt-5">
+                {result.status === "needs_password" ? (
+                  <Password
+                    wrong={result.wrong}
+                    others={same.length}
+                    onOpen={(password, all) => answer(item, { password }, all ? same : [])}
+                  />
+                ) : result.status === "needs_kind" ? (
+                  <WhichKind
+                    others={same.length}
+                    onPick={(kind, all) => answer(item, { kind }, all ? same : [])}
+                  />
+                ) : (
+                  <Outcome
+                    result={result}
+                    onMap={(mapping) => check(item, { mapping })}
+                    onDetails={(details) => check(item, { details, kind: details.kind })}
+                  />
+                )}
+              </div>
+            )}
+          </section>
+        );
+      })}
 
       <p role="status" className="panel text-sm font-medium empty:hidden">
         {message}
       </p>
 
-      {(ready.length > 0 || waiting.length > 1) && (
+      {ready.length > 0 && (
         <div className="sticky bottom-0 -mx-1 flex flex-wrap items-center justify-between gap-3 rounded-t-xl border border-line bg-card p-4">
           <p className="text-sm">
             {items.length} {items.length === 1 ? "file" : "files"}, {ready.length} ready to save
           </p>
-          <div className="flex flex-wrap gap-2">
-            {waiting.length > 1 && (
-              <button
-                type="button"
-                className={`btn ${ready.length === 0 ? "btn-main" : ""}`}
-                onClick={checkAll}
-              >
-                Check all {waiting.length} files
-              </button>
-            )}
-            {ready.length > 0 && (
-              <button type="button" className="btn btn-main" onClick={save} disabled={saving}>
-                {saving
-                  ? "Saving…"
-                  : `Save ${ready.length === 1 ? "statement" : `all ${ready.length}`}`}
-              </button>
-            )}
-          </div>
+          <button
+            type="button"
+            className="btn btn-main"
+            onClick={save}
+            disabled={saving || reading > 0}
+          >
+            {saving ? "Saving…" : `Save ${ready.length === 1 ? "statement" : `all ${ready.length}`}`}
+          </button>
         </div>
       )}
     </div>
   );
 }
 
-const hasAccount = (d: Details) => d.label.trim() !== "" && /^[0-9]{4}$/.test(d.last4);
+function Others({ count, children }: { count: number; children: ReactNode }) {
+  if (count === 0) return null;
+  return (
+    <label className="flex items-center gap-2 text-sm">
+      <input type="checkbox" name="all" className="size-4 accent-(--accent)" />
+      {children} {count} other {count === 1 ? "file" : "files"}
+    </label>
+  );
+}
 
-const pick = (a: { label: string; kind: "bank" | "card"; last4: string }) => ({
-  label: a.label,
-  kind: a.kind,
-  last4: a.last4,
-});
-
-function DetailsForm({
-  item,
-  onChange,
-  onCheck,
-  onCopy,
+function Password({
+  wrong,
+  others,
+  onOpen,
 }: {
-  item: Item;
-  onChange: (d: Details) => void;
-  onCheck: () => void;
-  onCopy?: () => void;
+  wrong: boolean;
+  others: number;
+  onOpen: (password: string, all: boolean) => void;
 }) {
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(e: FormEvent<HTMLFormElement>) => {
+        e.preventDefault();
+        const form = new FormData(e.currentTarget);
+        onOpen(String(form.get("password")), form.has("all"));
+      }}
+    >
+      <Notice title={wrong ? "That password did not open this file" : "This file is locked"}>
+        Banks often use part of your name with your birth date, or your customer ID. Their email
+        usually says which. BillDiff never saves the password.
+      </Notice>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="w-full sm:w-72">
+          <span className="label">PDF password</span>
+          <input
+            className="field"
+            type="password"
+            name="password"
+            required
+            maxLength={200}
+            autoComplete="off"
+          />
+        </label>
+        <button type="submit" className="btn btn-main">
+          Open file
+        </button>
+      </div>
+      <Others count={others}>Try it on</Others>
+    </form>
+  );
+}
+
+function WhichKind({
+  others,
+  onPick,
+}: {
+  others: number;
+  onPick: (kind: Kind, all: boolean) => void;
+}) {
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const button = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement;
+        onPick(button.value as Kind, new FormData(e.currentTarget).has("all"));
+      }}
+    >
+      <Notice title="Is this a bank account or a credit card?">
+        The file does not say, and it decides which rows are money out.
+      </Notice>
+      <div className="flex flex-wrap gap-2">
+        {(["bank", "card"] as const).map((kind) => (
+          <button key={kind} type="submit" value={kind} className="btn">
+            {KINDS[kind]}
+          </button>
+        ))}
+      </div>
+      <Others count={others}>Same for</Others>
+    </form>
+  );
+}
+
+function DetailsForm({ start, onSave }: { start: Details; onSave: (d: Details) => void }) {
   const { meta } = useApp();
-  const d = item.details;
+  const [d, setD] = useState(start);
   const set = (key: keyof Details) => (e: { target: { value: string } }) =>
-    onChange({ ...d, [key]: e.target.value });
+    setD({ ...d, [key]: e.target.value });
   const text = (key: keyof Details, label: string, more: object = {}) => (
     <label>
       <span className="label">{label}</span>
       <input className="field" value={d[key]} onChange={set(key)} {...more} />
     </label>
   );
+  const others = meta.accounts.filter((a) => a.name !== start.label);
   return (
     <form
-      className="mt-4"
       onSubmit={(e: FormEvent) => {
         e.preventDefault();
-        onCheck();
+        onSave(d);
       }}
     >
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {meta.accounts.length > 0 && (
+        {text("label", "Account name", { required: true, maxLength: 60 })}
+        {others.length > 0 && (
           <label>
-            <span className="label">Account</span>
+            <span className="label">Or a saved account</span>
             <select
               className="field"
-              value={d.account}
+              value={others.some((a) => a.name === d.label) ? d.label : ""}
               onChange={(e) => {
-                const found = meta.accounts.find((a) => a.name === e.target.value);
-                onChange({ ...d, account: e.target.value, ...(found ? pick(found) : BLANK_ACCOUNT) });
+                const found = others.find((a) => a.name === e.target.value);
+                setD({ ...d, label: found?.name ?? start.label, kind: found?.kind ?? start.kind });
               }}
             >
-              {meta.accounts.map((a) => (
+              <option value="">Keep this name</option>
+              {others.map((a) => (
                 <option key={a.name}>{a.name}</option>
               ))}
-              <option value="">New account</option>
             </select>
           </label>
         )}
-        {d.account === "" && (
-          <>
-            {text("label", "Account name", { required: true, maxLength: 60 })}
-            <label>
-              <span className="label">Type</span>
-              <select className="field" value={d.kind} onChange={set("kind")}>
-                <option value="bank">Bank account</option>
-                <option value="card">Credit card</option>
-              </select>
-            </label>
-            {text("last4", "Last 4 digits", {
-              required: true,
-              pattern: "[0-9]{4}",
-              maxLength: 4,
-              inputMode: "numeric",
-              title: "Exactly four digits",
-            })}
-          </>
-        )}
-        {text("period_start", "Statement starts", { type: "date", required: d.period_end !== "" })}
-        {text("period_end", "Statement ends", {
-          type: "date",
-          required: d.period_start !== "",
-          min: d.period_start,
-        })}
+        <label>
+          <span className="label">Type</span>
+          <select className="field" value={d.kind} onChange={set("kind")}>
+            <option value="bank">{KINDS.bank}</option>
+            <option value="card">{KINDS.card}</option>
+          </select>
+        </label>
+        {text("period_start", "Statement starts", { type: "date", required: true })}
+        {text("period_end", "Statement ends", { type: "date", required: true, min: d.period_start })}
         {d.kind === "card" && (
           <>
             {text("previous_due", "Previous due", { inputMode: "decimal" })}
@@ -351,62 +415,46 @@ function DetailsForm({
           </>
         )}
       </div>
-      <p className="mt-2 text-sm text-soft">
-        {d.kind === "card"
-          ? "Dates and dues are optional. With both dues, BillDiff can check that the statement adds up."
-          : "Dates are optional. Leave them empty to use the first and last row."}
-      </p>
-      <div className="mt-4 flex flex-wrap gap-2">
-        <button type="submit" className="btn" disabled={item.busy}>
-          {item.busy ? "Reading file…" : item.result ? "Check again" : "Check file"}
-        </button>
-        {onCopy && (
-          <button type="button" className="btn" onClick={onCopy} disabled={!hasAccount(d)}>
-            Use this account for every file
-          </button>
-        )}
-      </div>
+      {d.kind === "card" && (
+        <p className="mt-2 text-sm text-soft">
+          With both dues, BillDiff can check that the statement adds up.
+        </p>
+      )}
+      <button type="submit" className="btn mt-4">
+        Update
+      </button>
     </form>
   );
 }
-const BLANK_ACCOUNT = { label: "", kind: "bank" as const, last4: "" };
 
 function Outcome({
-  item,
   result,
   onMap,
-  onPeriod,
+  onDetails,
 }: {
-  item: Item;
-  result: Result;
+  result: Exclude<Result, { status: "needs_password" | "needs_kind" }>;
   onMap: (m: Mapping) => void;
-  onPeriod: (start: string, end: string) => void;
+  onDetails: (d: Details) => void;
 }) {
   if (result.status === "unsupported")
     return (
-      <div className="mt-5">
-        <Notice title="This file cannot be read">
-          {sentence(result.message)} Most banks also offer the statement as CSV or Excel.
-        </Notice>
-      </div>
+      <Notice title="This file cannot be read">
+        {sentence(result.message)} Most banks also offer the statement as Excel or CSV.
+      </Notice>
     );
   if (result.status === "needs_mapping")
     return (
-      <div className="mt-5 space-y-4">
+      <div className="space-y-4">
         <Notice title="Tell BillDiff which columns to use">{sentence(result.message)}</Notice>
         {result.table.length > 0 && <Mapper table={result.table} start={{}} onApply={onMap} />}
       </div>
     );
   if (result.already_imported)
-    return (
-      <div className="mt-5">
-        <Notice title="You have already imported this file" />
-      </div>
-    );
+    return <Notice title="You have already imported this file" />;
   const { start, end } = result.period;
   const full = wholeMonths(start, end);
   return (
-    <div className="mt-5 space-y-4 border-t border-line pt-5">
+    <div className="space-y-4 border-t border-line pt-5">
       <Status ok={result.verified}>
         {result.verified ? (
           "Verified: the statement adds up"
@@ -430,13 +478,15 @@ function Outcome({
         <Fact name="Already saved" value={String(result.duplicate_rows)} />
         <Fact name="Transfers matched" value={String(result.transfers)} />
       </dl>
-      {!item.details.period_start && (full.start !== start || full.end !== end) && (
+      {(full.start !== start || full.end !== end) && (
         <p className="text-sm">
           If this file covers {dayName(full.start)} to {dayName(full.end)},{" "}
           <button
             type="button"
             className="link font-medium"
-            onClick={() => onPeriod(full.start, full.end)}
+            onClick={() =>
+              onDetails({ ...detailsOf(result), period_start: full.start, period_end: full.end })
+            }
           >
             use the full month
           </button>{" "}
@@ -451,6 +501,12 @@ function Outcome({
         </ul>
       )}
       <PreviewTable rows={result.preview} total={result.rows} />
+      <details>
+        <summary className="text-sm font-medium">Change the name, type or dates</summary>
+        <div className="mt-3">
+          <DetailsForm start={detailsOf(result)} onSave={onDetails} />
+        </div>
+      </details>
       <details>
         <summary className="text-sm font-medium">Change how columns are read</summary>
         <div className="mt-3">
@@ -486,17 +542,17 @@ function PreviewTable({ rows, total }: { rows: Preview[]; total: number }) {
       <table className="w-full text-sm">
         <thead className="sticky top-0 bg-sunk text-left">
           <tr>
-            <th className="px-3 py-2 font-medium">Date</th>
-            <th className="px-3 py-2 font-medium">Description</th>
-            <th className="px-3 py-2 text-right font-medium">Amount</th>
+            <th className="px-2 py-2 font-medium sm:px-3">Date</th>
+            <th className="px-2 py-2 font-medium sm:px-3">Description</th>
+            <th className="px-2 py-2 text-right font-medium sm:px-3">Amount</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r, i) => (
             <tr key={i} className="border-t border-line">
-              <td className="px-3 py-2 whitespace-nowrap">{dayName(r.date)}</td>
-              <td className="px-3 py-2 break-words">{r.description}</td>
-              <td className="px-3 py-2 text-right">
+              <td className="px-2 py-2 whitespace-nowrap sm:px-3">{dayName(r.date)}</td>
+              <td className="px-2 py-2 wrap-anywhere sm:px-3">{r.description}</td>
+              <td className="px-2 py-2 text-right whitespace-nowrap sm:px-3">
                 <Amount value={r.amount} currency={r.currency} signed />
               </td>
             </tr>

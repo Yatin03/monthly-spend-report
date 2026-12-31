@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 
 _CENT = Decimal("0.01")
 _STRIP = re.compile(r"(?i)(₹|\brs\.?|\binr\b|,|\s)")
-_SUFFIX = re.compile(r"(?i)(dr|cr)$")
+_SUFFIX = re.compile(r"(?i)\(?(dr|cr)\)?\.?$")
 
 
 class MoneyError(ValueError):

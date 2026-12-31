@@ -73,7 +73,7 @@ def test_failed_save_leaves_nothing_behind(
 
 def test_partial_month_is_not_compared(repo: Repo, review: Import) -> None:
     service.save_review(repo, review(SHOPS))
-    assert service.coverage(repo, 2026, 11).missing_accounts == ("Demo ••1234",)
+    assert service.coverage(repo, 2026, 11).missing_accounts == ("Demo",)
     assert service.changes(repo, (2026, 10), (2026, 11)) is None
 
 
@@ -150,7 +150,7 @@ def test_database_is_encrypted_and_needs_its_key(tmp_path: Path) -> None:
     path = tmp_path / "t.db"
     repo = Repo(open_db(path, "right"))
     with repo.atomic():
-        repo.ensure_account("PLAINTEXTNAME", service.AccountKind.BANK, "1111")
+        repo.add_account("PLAINTEXTNAME", service.AccountKind.BANK, "1111")
     repo.conn.close()
     raw = path.read_bytes()
     assert b"PLAINTEXTNAME" not in raw and not raw.startswith(b"SQLite format 3")

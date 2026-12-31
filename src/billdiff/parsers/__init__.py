@@ -5,9 +5,18 @@ from __future__ import annotations
 import csv
 import io
 from collections.abc import Callable
+from dataclasses import replace
 
 from billdiff.core.types import AccountKind, ParsedStatement
-from billdiff.parsers.table import excel_rows, header_signature, parse_table
+from billdiff.parsers import identify
+from billdiff.parsers.table import (
+    TableError,
+    auto_mapping,
+    excel_rows,
+    header_index,
+    header_signature,
+    parse_table,
+)
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_ROWS = 100_000
@@ -15,6 +24,10 @@ MAX_ROWS = 100_000
 
 class UnsupportedFile(ValueError):
     """Not a file type or layout BillDiff can read yet."""
+
+
+class KindNeeded(ValueError):
+    """The file does not say whether it is a bank account or a credit card."""
 
 
 def is_pdf(data: bytes) -> bool:
@@ -49,42 +62,75 @@ def csv_rows(text: str) -> list[list[str]]:
     return rows
 
 
-def read_rows(filename: str, data: bytes) -> list[list[str]]:
-    """Read a CSV, text or Excel file into rows of strings."""
+def read_rows(filename: str, data: bytes, password: str = "") -> list[list[str]]:
+    """Read a CSV, text, Excel or PDF file into rows of strings."""
+    return _read(filename, data, password)[0]
+
+
+def _read(filename: str, data: bytes, password: str) -> tuple[list[list[str]], list[list[str]]]:
+    """(the table, the lines around it). Only a PDF has the second part."""
     if len(data) > MAX_BYTES:
         raise UnsupportedFile("file is larger than 10 MB")
     name = filename.lower()
     if is_pdf(data):
-        raise UnsupportedFile("PDF statements cannot be imported yet")
+        # Imported here because these two build on this module, and pdfplumber is slow to load.
+        from billdiff.parsers.pdf import read_pages
+        from billdiff.parsers.pdftable import pdf_table
+
+        return pdf_table(read_pages(data, password))
     if name.endswith(".xlsx"):
-        return excel_rows(data, MAX_ROWS)
+        return excel_rows(data, MAX_ROWS), []
     if name.endswith((".csv", ".txt")):
-        return csv_rows(decode_text(data))
-    raise UnsupportedFile("unsupported file type; use CSV or XLSX")
+        return csv_rows(decode_text(data)), []
+    raise UnsupportedFile("unsupported file type; use CSV, XLSX or PDF")
 
 
 def parse_file(
     filename: str,
     data: bytes,
     *,
-    account_key: str,
-    account_label: str,
-    kind: AccountKind,
-    last4: str,
+    account_key: str = "new",
+    account_label: str = "",
+    kind: AccountKind | None = None,
+    last4: str = "",
     mapping: dict[str, str] | None = None,
     remembered: Callable[[str], dict[str, str] | None] | None = None,
+    password: str = "",
 ) -> ParsedStatement:
-    """Parse one uploaded file. `remembered` looks up a saved mapping by header signature."""
-    rows = read_rows(filename, data)
+    """Parse one uploaded file. What is not given is read from the file.
+
+    `remembered` looks up a saved mapping by header signature.
+    """
+    rows, around = _read(filename, data, password)
     if mapping is None and remembered is not None:
         found = (remembered(header_signature(row)) for row in rows[:40])
         mapping = next((m for m in found if m), None)
+    if not rows:
+        raise TableError("the file is empty")
+    head = header_index(rows, mapping)
+    above = around + rows[:head]
+    kind = kind or identify.find_kind(filename, above, mapping or auto_mapping(rows[head]))
+    if kind is None:
+        raise KindNeeded("this file does not say whether it is a bank account or a credit card")
     result = parse_table(rows, account_key, mapping, is_card=kind == AccountKind.CARD)
+    lines = above + result.loose
+    if kind == AccountKind.CARD:
+        previous_due, total_due, due_date = identify.find_dues(lines)
+    else:
+        previous_due = total_due = due_date = None
+        opening, closing = identify.find_balances(lines)
+        if result.opening is not None:
+            result = replace(
+                result,
+                opening=result.opening if opening is None else opening,
+                closing=result.closing if closing is None else closing,
+            )
+    bank = identify.find_bank(filename, above, result.loose)
     return ParsedStatement(
-        account_label=account_label,
+        account_label=account_label or identify.default_name(bank, kind),
         kind=kind,
-        last4=last4,
-        period=result.period,
+        last4=last4 or identify.find_last4(filename, above),
+        period=identify.find_period(lines, result.period) or result.period,
         txns=result.txns,
         opening=result.opening,
         closing=result.closing,
@@ -92,4 +138,7 @@ def parse_file(
         signature=result.signature,
         headers=result.headers,
         skipped_rows=result.skipped_rows,
+        previous_due=previous_due,
+        total_due=total_due,
+        due_date=due_date,
     )

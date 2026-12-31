@@ -55,7 +55,7 @@ def read_pages(data: bytes, password: str = "") -> list[Page]:
                 upright = page.filter(lambda o: o.get("upright", True)).dedupe_chars()
                 words = [
                     Word(w["text"], w["x0"], w["x1"], w["top"], w["bottom"])
-                    for w in upright.extract_words()
+                    for w in upright.extract_words(x_tolerance_ratio=0.2)
                 ]
                 pages.append(Page(float(page.width), float(page.height), words))
                 page.close()
