@@ -21,6 +21,10 @@ export interface AppState {
   meta: Meta;
   month: string;
   setMonth: (month: string) => void;
+  /** One account's name, or "" for all of them together. */
+  account: string;
+  /** Months that the chosen accounts cover from the first day to the last. */
+  complete: string[];
   compare: Compare;
   setCompare: (value: Compare) => void;
   hidden: boolean;

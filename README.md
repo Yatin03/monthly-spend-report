@@ -43,6 +43,7 @@ anything before you save.
 
 The Overview answers four questions:
 
+- **How much each month?** A chart of every month, for all accounts together or the one you choose.
 - **What changed?** Compare any two months, or any two statements from the same card or account.
 - **Where did most of it go?** A chart by category or merchant.
 - **What am I paying quietly?** Subscriptions and their price rises, card and bank fees, and hidden

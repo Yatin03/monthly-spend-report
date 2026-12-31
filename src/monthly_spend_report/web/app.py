@@ -77,6 +77,11 @@ def create_app(
     async def not_found(_: Request, __: Exception) -> JSONResponse:
         return JSONResponse({"detail": "no such transaction"}, 404)
 
+    def known(account: str) -> None:
+        """A name that matches nothing would show zeros, which look like real figures."""
+        if account and account not in {service.account_name(a) for a in repo.accounts()}:
+            raise HTTPException(404, "no such account")
+
     # --- reading ---------------------------------------------------------------------
     @app.get("/api/meta")
     async def meta() -> dict[str, Any]:
@@ -85,13 +90,19 @@ def create_app(
         names = {r.category for r in DEFAULT_RULES} | {c for _, c in repo.user_rules()}
         names |= {r.txn.category for r in service.ledger_rows(repo)} | {PEOPLE, UNCATEGORISED}
         accounts = {a.id: service.account_name(a) for a in repo.accounts()}
+        own_complete = {
+            name: [m for m in months if service.coverage(repo, *_month(m), name).complete]
+            for name in accounts.values()
+        }
         return {
             "demo": demo,
             "months": months,
             "complete_months": complete,
             "categories": sorted(names),
             "accounts": [
-                {"name": service.account_name(a), "kind": a.kind} for a in repo.accounts()
+                {"name": name, "kind": a.kind, "complete_months": own_complete[name]}
+                for a in repo.accounts()
+                for name in [accounts[a.id]]
             ],
             "statements": [
                 {
@@ -106,14 +117,15 @@ def create_app(
         }
 
     @app.get("/api/overview")
-    async def overview(month: str) -> dict[str, Any]:
+    async def overview(month: str, account: str = "") -> dict[str, Any]:
+        known(account)
         year, number = _month(month)
-        s = service.month_summary(repo, year, number)
-        cov = service.coverage(repo, year, number)
+        s = service.month_summary(repo, year, number, account)
+        cov = service.coverage(repo, year, number, account)
         before = (year, number - 1) if number > 1 else (year - 1, 12)
         previous = None
-        if cov.complete and service.coverage(repo, *before).complete:
-            p = service.month_summary(repo, *before)
+        if cov.complete and service.coverage(repo, *before, account).complete:
+            p = service.month_summary(repo, *before, account)
             name = f"{before[0]}-{before[1]:02d}"
             previous = {"month": name, "income": str(p.income), "spending": str(p.spending)}
         return {
@@ -138,11 +150,13 @@ def create_app(
                     "gap": None if d.gap is None else str(d.gap),
                 }
                 for d in service.card_dues(repo)
+                if account in ("", d.account)
             ],
         }
 
     @app.get("/api/changes")
-    async def changes(month: str, against: str = "") -> dict[str, Any]:
+    async def changes(month: str, against: str = "", account: str = "") -> dict[str, Any]:
+        known(account)
         cur = _month(month)
         prev = (cur[0], cur[1] - 1) if cur[1] > 1 else (cur[0] - 1, 12)
         if against:
@@ -150,10 +164,10 @@ def create_app(
         if prev == cur:
             raise HTTPException(400, "choose two different months")
         previous = f"{prev[0]}-{prev[1]:02d}"
-        wf = service.changes(repo, prev, cur)
+        wf = service.changes(repo, prev, cur, account)
         if wf is None:
             missing = {
-                name: service.coverage(repo, *m).missing_accounts
+                name: service.coverage(repo, *m, account).missing_accounts
                 for name, m in ((previous, prev), (month, cur))
             }
             return {"available": False, "previous": previous, "missing": missing}
@@ -167,7 +181,8 @@ def create_app(
             raise HTTPException(400, str(exc)) from exc
 
     @app.get("/api/spending")
-    async def spending(month: str) -> dict[str, Any]:
+    async def spending(month: str, account: str = "") -> dict[str, Any]:
+        known(account)
         _month(month)
         totals: dict[str, dict[str, Decimal]] = {
             "category": {},
@@ -179,7 +194,7 @@ def create_app(
         def add(group: str, key: str, value: Decimal) -> None:
             totals[group][key] = totals[group].get(key, Decimal("0.00")) + value
 
-        for r in service.ledger_rows(repo):
+        for r in service.ledger_rows(repo, account):
             if r.kind not in SPEND_KINDS:
                 continue
             for category, amount in r.parts:
@@ -272,8 +287,9 @@ def create_app(
         ]
 
     @app.get("/api/charges")
-    async def charges(month: str) -> dict[str, Any]:
-        found = service.charges(repo, *_month(month))
+    async def charges(month: str, account: str = "") -> dict[str, Any]:
+        known(account)
+        found = service.charges(repo, *_month(month), account)
 
         def lines(items: list[service.ChargeLine]) -> dict[str, Any]:
             return {

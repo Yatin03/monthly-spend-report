@@ -243,3 +243,53 @@ def test_logs_never_hold_personal_details(
     assert "statements saved: 1" in caplog.text
     for secret in ("NETFLIX", "SALARY", "21450", "649", "ACME", "rahul", "9876", "Demo Bank"):
         assert secret not in caplog.text, secret
+
+
+def test_the_accounts_add_up_to_everything_in_every_month(full: TestClient) -> None:
+    names = [a["name"] for a in full.get("/api/meta").json()["accounts"]]
+    for month in ("2026-08", "2026-12"):
+
+        def figures(account: str, month: str = month) -> dict[str, Decimal]:
+            query = {"month": month, "account": account}
+            top = full.get("/api/overview", params=query).json()
+            by_month = full.get("/api/spending", params=query).json()["month"]
+            charges = full.get("/api/charges", params=query).json()
+            out = {k: Decimal(top[k]) for k in ("income", "spending", "people", "net")}
+            out |= {i["name"]: Decimal(i["amount"]) for i in by_month}
+            return out | {k: Decimal(charges[k]["year"]) for k in ("fees", "hidden")}
+
+        parts = [figures(n) for n in names]
+        assert figures("") == {k: sum(p[k] for p in parts) for k in figures("")}
+
+
+def test_one_account_changes_by_its_own_spending(full: TestClient) -> None:
+    query = {"month": "2026-12", "account": "Demo Card B"}
+    changed = full.get("/api/changes", params=query).json()
+    assert changed["to_total"] == full.get("/api/overview", params=query).json()["spending"]
+    behind = full.get("/api/transactions", params={**query, "spend": True}).json()
+    assert behind["total"] == changed["to_total"]
+
+
+def test_one_account_can_be_complete_when_another_is_missing(client: TestClient) -> None:
+    def rows(*days: str) -> bytes:
+        return "".join(["Date,Narration,Amount\n", *(f"{d},TEA,-10.00\n" for d in days)]).encode()
+
+    first = {"label": "Bank One", "kind": "bank"}
+    both = rows("01/11/2026", "30/11/2026", "01/12/2026", "31/12/2026")
+    late = {"label": "Bank Two", "kind": "bank"}
+    for data, form in ((both, first), (rows("20/12/2026", "31/12/2026"), late)):
+        token = upload(client, data, **form).json()["token"]
+        client.post("/api/import/commit", headers=WRITE, json={"tokens": [token]})
+    meta = client.get("/api/meta").json()
+    own = {a["name"]: a["complete_months"] for a in meta["accounts"]}
+    assert meta["complete_months"] == []
+    assert own == {"Bank One": ["2026-11", "2026-12"], "Bank Two": []}
+    query = {"month": "2026-12"}
+    assert not client.get("/api/changes", params=query).json()["available"]
+    assert client.get("/api/changes", params={**query, "account": "Bank One"}).json()["available"]
+
+
+@pytest.mark.parametrize("path", ["overview", "changes", "spending", "charges"])
+def test_an_unknown_account_is_an_error_not_a_zero(full: TestClient, path: str) -> None:
+    query = {"month": "2026-12", "account": "Nowhere Bank"}
+    assert full.get(f"/api/{path}", params=query).status_code == 404

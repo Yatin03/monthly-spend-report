@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
+  queryString,
   useApi,
   type Changes,
   type Charge,
@@ -52,11 +53,11 @@ function useComparison() {
 }
 
 function ChangeStory({ level }: { level: "category" | "merchant" }) {
-  const { meta, compare, setCompare } = useApp();
+  const { meta, compare, setCompare, account: only } = useApp();
   const { account, sides, earlier, from, to, chosen } = useComparison();
   const path = account
     ? `changes/statements?current=${to.key}&previous=${from?.key}`
-    : `changes?month=${to.key}&against=${from?.key ?? ""}`;
+    : `changes?${queryString({ month: to.key, against: from?.key ?? "", account: only })}`;
   return (
     <>
       <div className="mb-5 grid gap-3 sm:grid-cols-3" role="group" aria-label="What to compare">
@@ -65,12 +66,14 @@ function ChangeStory({ level }: { level: "category" | "merchant" }) {
           value={account}
           onChange={(value) => setCompare({ account: value, current: "", previous: "" })}
         >
-          <option value="">Months, all accounts</option>
-          {meta.accounts.map((a) => (
-            <option key={a.name} value={a.name}>
-              {a.name} statements
-            </option>
-          ))}
+          <option value="">Months, {only || "all accounts"}</option>
+          {meta.accounts
+            .filter((a) => !only || a.name === only)
+            .map((a) => (
+              <option key={a.name} value={a.name}>
+                {a.name} statements
+              </option>
+            ))}
         </Pick>
         {account && (
           <Pick
@@ -120,11 +123,11 @@ function ChangeStory({ level }: { level: "category" | "merchant" }) {
 }
 
 function Sides({ of }: { of: Side[] }) {
-  const { meta } = useApp();
+  const { complete } = useApp();
   return of.map((s) => (
     <option key={s.key} value={s.key}>
       {s.label}
-      {s.field === "month" && !meta.complete_months.includes(s.key) && " (partial)"}
+      {s.field === "month" && !complete.includes(s.key) && " (partial)"}
     </option>
   ));
 }
@@ -220,10 +223,12 @@ function NotComparable({ data }: { data: Extract<Changes, { available: false }> 
 }
 
 export function OverviewPage() {
-  const { month } = useApp();
-  const { data, error } = useApi<Overview>(`overview?month=${month}`);
-  const spending = useApi<Record<Group, Item[]>>(`spending?month=${month}`);
-  const charges = useApi<Charges>(`charges?month=${month}`);
+  const { meta, month, account } = useApp();
+  const bank = meta.accounts.find((a) => a.name === account)?.kind === "bank";
+  const query = queryString({ month, account });
+  const { data, error } = useApi<Overview>(`overview?${query}`, true);
+  const spending = useApi<Record<Group, Item[]>>(`spending?${query}`, true);
+  const charges = useApi<Charges>(`charges?${query}`, true);
   if (!data || !spending.data || !charges.data)
     return <Loading error={error ?? spending.error ?? charges.error} />;
   return (
@@ -233,28 +238,28 @@ export function OverviewPage() {
           Not fully covered: {data.missing_accounts.join(", ")}. The figures below may be low.
         </Notice>
       )}
-      <Figures data={data} />
+      <Figures data={data} bank={bank} />
+      <Trend items={spending.data.month} />
       <CallOuts data={charges.data} />
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-        <div className="space-y-5">
-          <section className="panel" aria-label="What changed">
-            <ChangeStory level="category" />
-          </section>
-          <Trend items={spending.data.month} />
-        </div>
+        <section className="panel" aria-label="What changed">
+          <ChangeStory level="category" />
+        </section>
         <div className="space-y-5">
           <Most data={spending.data} />
-          <section className="panel" aria-labelledby="paid-with-h">
-            <h2 id="paid-with-h">Which card or account paid</h2>
-            <p className="mt-1 mb-3 text-sm text-soft">
-              {monthName(month)}. Card bills and transfers are not counted twice.
-            </p>
-            <SpendBars items={spending.data.account} group="account" />
-            <a href="#/transactions" className="link mt-3 inline-block text-sm font-medium">
-              Find a payment and the card it used
-            </a>
-          </section>
-          <Dues dues={data.dues} />
+          {!account && (
+            <section className="panel" aria-labelledby="paid-with-h">
+              <h2 id="paid-with-h">Which card or account paid</h2>
+              <p className="mt-1 mb-3 text-sm text-soft">
+                {monthName(month)}. Card bills and transfers are not counted twice.
+              </p>
+              <SpendBars items={spending.data.account} group="account" />
+              <a href="#/transactions" className="link mt-3 inline-block text-sm font-medium">
+                Find a payment and the card it used
+              </a>
+            </section>
+          )}
+          {!bank && <Dues dues={data.dues} />}
         </div>
       </div>
     </div>
@@ -262,7 +267,7 @@ export function OverviewPage() {
 }
 
 /** The month at a glance. Changes are shown only when both months are complete. */
-function Figures({ data }: { data: Overview }) {
+function Figures({ data, bank }: { data: Overview; bank: boolean }) {
   const { month } = useApp();
   const next = data.dues
     .filter((d) => toPaise(d.remaining) > 0n)
@@ -319,7 +324,11 @@ function Figures({ data }: { data: Overview }) {
           </Figure>
         ) : (
           <Figure name="Next card due">
-            {data.dues.length > 0 ? "Every card is paid" : "No card totals added yet"}
+            {bank
+              ? "This is a bank account"
+              : data.dues.length > 0
+                ? "Every card is paid"
+                : "No card totals added yet"}
           </Figure>
         )}
       </dl>
@@ -527,27 +536,37 @@ const ChargeDrill = ({ value, title, ids }: { value: string; title: string; ids:
   <Drill value={value} title={title} query={{ ids: ids.join(), spend: "true" }} />
 );
 
-const SPAN = 12;
+const SPAN = 13; // a year, and the same month of the year before
 
-/** Spending for up to twelve months. Each bar also picks its month. */
+/** Spending for each month, for the chosen accounts. Each bar also picks its month. */
 function Trend({ items }: { items: Item[] }) {
-  const { meta, month, setMonth, hidden } = useApp();
-  if (items.length < 2) return null;
+  const { complete: whole, account, month, setMonth, hidden } = useApp();
   const at = items.findIndex((i) => i.name === month);
   const end = at < items.length - SPAN ? Math.max(at + 1, SPAN) : items.length;
   const shown = items.slice(Math.max(0, end - SPAN), end);
   const amounts = shown.map((i) => toPaise(i.amount));
   const top = amounts.reduce((max, a) => (a > max ? a : max), 1n);
-  const partial = shown.some((i) => !meta.complete_months.includes(i.name));
+  const partial = shown.some((i) => !whole.includes(i.name));
+  const full = amounts.filter((_, n) => whole.includes(shown[n]!.name));
+  const average = full.reduce((sum, a) => sum + a, 0n) / BigInt(full.length || 1);
   return (
     <section className="panel" aria-labelledby="trend-h">
-      <h2 id="trend-h">Spending by month</h2>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id="trend-h">Spending by month</h2>
+        <p className="text-sm font-medium">{account || "All accounts"}</p>
+      </div>
       <p className="mt-1 text-sm text-soft">
+        {full.length > 1 && (
+          <>
+            <Amount value={fromPaise(average)} /> a month on average
+            {partial && ", not counting partial months"}.{" "}
+          </>
+        )}
         Choose a bar to see that month.{partial && " Dashed bars are partial months."}
       </p>
       <ul className="mt-9 flex gap-1 sm:gap-2.5">
         {shown.map((i, n) => {
-          const complete = meta.complete_months.includes(i.name);
+          const complete = whole.includes(i.name);
           const height = Math.max(0, Number((amounts[n]! * 1000n) / top) / 10);
           const chosen = i.name === month;
           return (
@@ -563,9 +582,9 @@ function Trend({ items }: { items: Item[] }) {
               >
                 <span className="flex h-40 items-end border-b border-strong">
                   <span
-                    className={`relative mx-auto block w-full max-w-11 rounded-t-[4px] ${
-                      complete ? "" : "border-2 border-b-0 border-dashed border-strong"
-                    } ${chosen ? "bg-accent" : complete ? "bg-muted group-hover:bg-strong" : ""}`}
+                    className={`relative mx-auto block w-full max-w-11 rounded-t-[4px] motion-safe:transition-[height] motion-safe:duration-300 ${
+                      complete || height === 0 ? "" : "border-2 border-b-0 border-dashed border-strong"
+                    } ${chosen ? "bg-accent" : complete ? "bg-muted group-hover:bg-strong" : "bg-tint group-hover:bg-muted"}`}
                     style={{ height: `${height}%` }}
                   >
                     <span
@@ -776,9 +795,12 @@ function SpendBars({ items, group, limit }: { items: Item[]; group: Group; limit
 }
 
 export function SpendingPage() {
-  const { month } = useApp();
+  const { month, account } = useApp();
   const [group, setGroup] = useState<Group>("category");
-  const { data, error } = useApi<Record<Group, Item[]>>(`spending?month=${month}`);
+  const { data, error } = useApi<Record<Group, Item[]>>(
+    `spending?${queryString({ month, account })}`,
+    true,
+  );
   return (
     <section className="panel">
       <h2 className="mb-4">

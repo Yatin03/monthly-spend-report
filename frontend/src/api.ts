@@ -16,6 +16,7 @@ export interface Txn {
 export interface AccountInfo {
   name: string;
   kind: "bank" | "card";
+  complete_months: string[];
 }
 export interface StatementInfo {
   id: number;
@@ -120,7 +121,8 @@ export function post<T>(path: string, body: unknown): Promise<T> {
   });
 }
 
-export function useApi<T>(path: string) {
+/** With `keep`, the last answer stays on screen until the next one is ready. */
+export function useApi<T>(path: string, keep = false) {
   const [state, setState] = useState<{ path: string; data?: T; error?: string }>({ path });
   const [version, setVersion] = useState(0);
   useEffect(() => {
@@ -135,7 +137,7 @@ export function useApi<T>(path: string) {
   }, [path, version]);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   const current = state.path === path ? state : undefined;
-  return { data: current?.data, error: current?.error, reload };
+  return { data: (keep ? state : current)?.data, error: current?.error, reload };
 }
 
 export const queryString = (q: Query) => new URLSearchParams(q).toString();

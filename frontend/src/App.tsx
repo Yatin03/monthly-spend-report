@@ -98,6 +98,10 @@ export function App() {
 function Shell({ meta, reload }: { meta: Meta; reload: () => void }) {
   const route = useRoute();
   const [chosen, setChosen] = useState("");
+  const [only, setOnly] = useState("");
+  const own = meta.accounts.find((a) => a.name === only);
+  const account = own?.name ?? "";
+  const complete = own?.complete_months ?? meta.complete_months;
   const [picked, setCompare] = useState(LAST_MONTH);
   const compare =
     !picked.account || meta.accounts.some((a) => a.name === picked.account) ? picked : LAST_MONTH;
@@ -111,17 +115,38 @@ function Shell({ meta, reload }: { meta: Meta; reload: () => void }) {
     reload();
     setVersion((v) => v + 1);
   }, [reload]);
-  const open = useCallback((title: string, query: Query) => setDrill({ title, query }), []);
+  const page = PAGES.find(([path]) => path === route) ?? PAGES[0]!;
+  const [path, name, Page] = page;
+  const filter = BY_MONTH.has(path) ? account : "";
+  // Every figure opens only the transactions it was made from.
+  const open = useCallback(
+    (title: string, query: Query) =>
+      setDrill(
+        filter && !query.account
+          ? { title: `${title}, ${filter}`, query: { ...query, account: filter } }
+          : { title, query },
+      ),
+    [filter],
+  );
   const setMonth = useCallback((value: string) => {
     setChosen(value);
     setCompare((c) => (c.account ? c : LAST_MONTH));
   }, []);
   const state = useMemo<AppState>(
-    () => ({ meta, month, setMonth, compare, setCompare, hidden, open, refresh }),
-    [meta, month, setMonth, compare, hidden, open, refresh],
+    () => ({
+      meta,
+      month,
+      setMonth,
+      account,
+      complete,
+      compare,
+      setCompare,
+      hidden,
+      open,
+      refresh,
+    }),
+    [meta, month, setMonth, account, complete, compare, hidden, open, refresh],
   );
-  const page = PAGES.find(([path]) => path === route) ?? PAGES[0]!;
-  const [path, name, Page] = page;
   const empty = meta.months.length === 0;
   useEffect(() => {
     document.title = `${name} - Monthly Spend Report`;
@@ -192,25 +217,48 @@ function Shell({ meta, reload }: { meta: Meta; reload: () => void }) {
           )}
           <header className="border-b border-line bg-card">
             <div className="mx-auto flex max-w-[86rem] flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3 sm:px-6 lg:min-h-17">
-              <h1>{name}</h1>
-              <div className="ml-auto flex flex-wrap items-center gap-2">
-                {BY_MONTH.has(path) && !empty && !(path === "changes" && compare.account) && (
-                  <label>
+              <h1 className="mr-auto">{name}</h1>
+              {BY_MONTH.has(path) && !empty && !(path === "changes" && compare.account) && (
+                <div className="flex gap-2 max-sm:order-last max-sm:w-full">
+                  {meta.accounts.length > 1 && (
+                    <label className="min-w-0 max-sm:flex-1">
+                      <span className="sr-only">Account</span>
+                      <select
+                        className="field truncate font-medium sm:w-auto sm:max-w-52"
+                        value={account}
+                        onChange={(e) => {
+                          setOnly(e.target.value);
+                          setChosen(month); // only the account changes, not the month on screen
+                          setCompare(LAST_MONTH);
+                        }}
+                      >
+                        <option value="">All accounts</option>
+                        {meta.accounts.map((a) => (
+                          <option key={a.name} value={a.name}>
+                            {a.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <label className="max-sm:flex-1">
                     <span className="sr-only">Month</span>
                     <select
-                      className="field w-auto font-medium"
+                      className="field font-medium sm:w-auto"
                       value={month}
                       onChange={(e) => setMonth(e.target.value)}
                     >
                       {[...meta.months].reverse().map((m) => (
                         <option key={m} value={m}>
                           {monthName(m)}
-                          {meta.complete_months.includes(m) ? "" : " (partial)"}
+                          {complete.includes(m) ? "" : " (partial)"}
                         </option>
                       ))}
                     </select>
                   </label>
-                )}
+                </div>
+              )}
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   className="btn px-2.5 sm:px-3.5"

@@ -289,7 +289,13 @@ def _category_rules(repo: Repo) -> tuple[Rule, ...]:
 # --- reading -------------------------------------------------------------------------
 
 
-def ledger_rows(repo: Repo) -> list[LedgerRow]:
+def ledger_rows(repo: Repo, account: str = "") -> list[LedgerRow]:
+    """Every row, or only those of the account with this name."""
+    rows = _all_rows(repo)
+    return [r for r in rows if r.account_label == account] if account else rows
+
+
+def _all_rows(repo: Repo) -> list[LedgerRow]:
     accounts = {str(a.id): a for a in repo.accounts()}
     splits = repo.splits()
     return [
@@ -312,8 +318,11 @@ def _periods(repo: Repo) -> dict[str, list[Period]]:
     return out
 
 
-def coverage(repo: Repo, year: int, month: int) -> MonthCoverage:
-    return coverage_for_month(year, month, _periods(repo))
+def coverage(repo: Repo, year: int, month: int, account: str = "") -> MonthCoverage:
+    periods = _periods(repo)
+    if account:
+        periods = {account: periods.get(account, [])}
+    return coverage_for_month(year, month, periods)
 
 
 def months(repo: Repo) -> list[str]:
@@ -358,9 +367,9 @@ class MonthSummary:
         return self.income - self.spending - self.people
 
 
-def month_summary(repo: Repo, year: int, month: int) -> MonthSummary:
+def month_summary(repo: Repo, year: int, month: int, account: str = "") -> MonthSummary:
     out = MonthSummary()
-    for row in ledger_rows(repo):
+    for row in ledger_rows(repo, account):
         if row.month != f"{year}-{month:02d}":
             continue
         if row.kind == Kind.INCOME:
@@ -392,8 +401,8 @@ def _spending(rows: list[LedgerRow]) -> list[SpendRow]:
     ]
 
 
-def spend_rows(repo: Repo, year: int, month: int) -> list[SpendRow]:
-    return _spending([r for r in ledger_rows(repo) if r.month == f"{year}-{month:02d}"])
+def spend_rows(repo: Repo, year: int, month: int, account: str = "") -> list[SpendRow]:
+    return _spending([r for r in ledger_rows(repo, account) if r.month == f"{year}-{month:02d}"])
 
 
 def in_statement(row: LedgerRow, statement: StoredStatement) -> bool:
@@ -402,11 +411,13 @@ def in_statement(row: LedgerRow, statement: StoredStatement) -> bool:
     return row.account.id == statement.account_id and period.start <= row.txn.txn_date <= period.end
 
 
-def changes(repo: Repo, prev: tuple[int, int], cur: tuple[int, int]) -> Waterfall | None:
+def changes(
+    repo: Repo, prev: tuple[int, int], cur: tuple[int, int], account: str = ""
+) -> Waterfall | None:
     """Waterfall between two months, or None unless both are complete."""
-    if not (coverage(repo, *prev).complete and coverage(repo, *cur).complete):
+    if not all(coverage(repo, *m, account).complete for m in (prev, cur)):
         return None
-    return what_changed(spend_rows(repo, *prev), spend_rows(repo, *cur))
+    return what_changed(spend_rows(repo, *prev, account), spend_rows(repo, *cur, account))
 
 
 def statement_changes(repo: Repo, prev_id: int, cur_id: int) -> Waterfall:
@@ -513,8 +524,8 @@ def unverified(repo: Repo) -> list[dict[str, object]]:
     ]
 
 
-def recurring(repo: Repo) -> list[rules.Standing]:
-    return rules.standing_charges(_charges(ledger_rows(repo)))
+def recurring(repo: Repo, account: str = "") -> list[rules.Standing]:
+    return rules.standing_charges(_charges(ledger_rows(repo, account)))
 
 
 SUBSCRIPTIONS = "Subscriptions"
@@ -545,11 +556,11 @@ def fee_of(row: LedgerRow) -> FeeType | None:
     return fee_type(row.txn.description) if row.kind in (Kind.FEE, Kind.REFUND) else None
 
 
-def charges(repo: Repo, year: int, month: int) -> Charges:
+def charges(repo: Repo, year: int, month: int, account: str = "") -> Charges:
     """Subscriptions, fees and small print, as charged. Nothing is estimated or projected."""
     last = f"{year}-{month:02d}"
     first = f"{year - 1}-{month + 1:02d}" if month < 12 else f"{year}-01"
-    everything = ledger_rows(repo)
+    everything = ledger_rows(repo, account)
     rows = [r for r in everything if first <= r.month <= last]
     subscriptions: dict[str, ChargeLine] = {}
     prices: dict[str, dict[str, list[Decimal]]] = defaultdict(lambda: defaultdict(list))
@@ -585,7 +596,7 @@ def charges(repo: Repo, year: int, month: int) -> Charges:
 
     by_id = {r.id: r for r in everything}
     unlabelled = []
-    for s in recurring(repo):
+    for s in recurring(repo, account):
         latest = by_id[s.ids[-1]]
         if latest.month == last and latest.txn.category == UNCATEGORISED:
             ids = [i for i in s.ids if by_id[i].month >= first]

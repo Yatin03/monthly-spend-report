@@ -63,6 +63,26 @@ test("from what changed, to its transactions, to importing and correcting", asyn
   await expect(page.getByRole("region", { name: "Aug 2026 in figures" })).toContainText("than Jul");
   await page.getByRole("button", { name: /^Nov 2026, ₹/ }).click();
 
+  // One account: the figures, the chart and what they open all follow, on the same month.
+  const only = page.getByRole("combobox", { name: "Account", exact: true });
+  const trend = page.getByRole("region", { name: "Spending by month" });
+  await expect(trend).toContainText("All accounts");
+  const everything = await trend.getByRole("button", { name: /^Nov 2026/ }).getAttribute("aria-label");
+  await only.selectOption("Demo Card B");
+  await expect(trend).toContainText("Demo Card B");
+  const bar = trend.getByRole("button", { name: /^Nov 2026/ });
+  await expect(bar).not.toHaveAttribute("aria-label", everything!);
+  await expect(bar).toHaveAttribute("aria-pressed", "true");
+  const spent = (await bar.getAttribute("aria-label"))!.replace("Nov 2026, ", "");
+  const figures = page.getByRole("region", { name: "Nov 2026 in figures" });
+  await expect(figures).toContainText(spent);
+  await figures.getByRole("button", { name: /Spending, Nov 2026/ }).click();
+  await expect(dialog.getByRole("heading", { name: "Spending, Nov 2026, Demo Card B" })).toBeVisible();
+  await expect(dialog).toContainText(`spending ${spent} after refunds`);
+  await page.keyboard.press("Escape");
+  await only.selectOption("");
+  await expect(bar).toHaveAttribute("aria-label", everything!);
+
   // Hiding amounts leaves no rupee figure on the page.
   await page.getByRole("button", { name: "Hide amounts" }).click();
   await expect(page.locator("main")).not.toContainText(/₹\d/);
