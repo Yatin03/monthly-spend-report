@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from billdiff import service
 from billdiff.core.categorise import DEFAULT_RULES, PEOPLE, UNCATEGORISED
 from billdiff.core.classify import SPEND_KINDS, Kind, spending_amount
+from billdiff.core.compare import Waterfall
 from billdiff.core.money import MoneyError, parse_amount
 from billdiff.core.types import AccountKind, Period
 from billdiff.export import transactions_csv
@@ -35,6 +36,7 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 REVIEW_TTL_SECONDS = 30 * 60
 MAX_PENDING = 100
 DELETE_PHRASE = "DELETE ALL DATA"
+ZERO = Decimal("0.00")
 
 
 class CategoryBody(BaseModel):
@@ -80,6 +82,7 @@ def create_app(
         complete = [m for m in months if service.coverage(repo, *_month(m)).complete]
         names = {r.category for r in DEFAULT_RULES} | {c for _, c in repo.user_rules()}
         names |= {r.txn.category for r in service.ledger_rows(repo)} | {PEOPLE, UNCATEGORISED}
+        accounts = {a.id: service.account_name(a) for a in repo.accounts()}
         return {
             "demo": demo,
             "months": months,
@@ -93,6 +96,16 @@ def create_app(
                     "last4": a.last4,
                 }
                 for a in repo.accounts()
+            ],
+            "statements": [
+                {
+                    "id": s.id,
+                    "account": accounts[s.account_id],
+                    "start": s.period.start.isoformat(),
+                    "end": s.period.end.isoformat(),
+                    "verified": s.reconciliation.verified,
+                }
+                for s in repo.statements()
             ],
         }
 
@@ -126,9 +139,13 @@ def create_app(
         }
 
     @app.get("/api/changes")
-    async def changes(month: str) -> dict[str, Any]:
+    async def changes(month: str, against: str = "") -> dict[str, Any]:
         cur = _month(month)
         prev = (cur[0], cur[1] - 1) if cur[1] > 1 else (cur[0] - 1, 12)
+        if against:
+            prev = _month(against)
+        if prev == cur:
+            raise HTTPException(400, "choose two different months")
         previous = f"{prev[0]}-{prev[1]:02d}"
         wf = service.changes(repo, prev, cur)
         if wf is None:
@@ -137,24 +154,14 @@ def create_app(
                 for name, m in ((previous, prev), (month, cur))
             }
             return {"available": False, "previous": previous, "missing": missing}
-        return {
-            "available": True,
-            "previous": previous,
-            "from_total": str(wf.prev_total),
-            "to_total": str(wf.cur_total),
-            "difference": str(wf.difference),
-            "steps": [
-                {
-                    "category": s.category,
-                    "delta": str(s.delta),
-                    "merchants": [
-                        {"merchant": m, "delta": str(d)}
-                        for m, d in sorted(s.merchants.items(), key=lambda kv: -abs(kv[1]))
-                    ],
-                }
-                for s in wf.steps
-            ],
-        }
+        return _waterfall(wf)
+
+    @app.get("/api/changes/statements")
+    async def statement_changes(current: int, previous: int) -> dict[str, Any]:
+        try:
+            return _waterfall(service.statement_changes(repo, previous, current))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     @app.get("/api/spending")
     async def spending(month: str) -> dict[str, Any]:
@@ -200,10 +207,13 @@ def create_app(
         spend: bool = False,
         ids: str = "",
         since: str = "",
+        statement: str = "",
     ) -> dict[str, Any]:
         months, kinds = _list(month), _list(kind)
         wanted = {int(i) for i in _list(ids) if i.isdigit()}
+        statements = [s for s in repo.statements() if str(s.id) in _list(statement)]
         rows, total = [], Decimal("0.00")
+        accounts: dict[str, Decimal] = {}
         for r in service.ledger_rows(repo):
             if (
                 (months and r.month not in months)
@@ -212,6 +222,7 @@ def create_app(
                 or (account and r.account_label != account)
                 or (wanted and r.id not in wanted)
                 or (since and r.txn.txn_date.isoformat() < since)
+                or (statement and not any(service.in_statement(r, s) for s in statements))
                 or (
                     q
                     and q.upper() not in f"{r.txn.description} {r.txn.note} {r.txn.amount}".upper()
@@ -226,13 +237,21 @@ def create_app(
                 continue
             for _, amount in parts:
                 if r.txn.currency == "INR":
-                    total += spending_amount(r.kind, amount) if spend else amount
+                    value = spending_amount(r.kind, amount) if spend else amount
+                    total += value
+                    accounts[r.account_label] = accounts.get(r.account_label, ZERO) + value
             rows.append(_txn(r))
         rows.sort(key=lambda x: (x["date"], x["id"]), reverse=True)
-        return {"total": str(total), "rows": rows}
+        ranked = sorted(accounts.items(), key=lambda kv: kv[1], reverse=True)
+        return {
+            "total": str(total),
+            "accounts": [{"name": name, "amount": str(v)} for name, v in ranked],
+            "rows": rows,
+        }
 
     @app.get("/api/recurring")
     async def recurring() -> list[dict[str, Any]]:
+        paid_with = {r.id: r.account_label for r in service.ledger_rows(repo)}
         return [
             {
                 "merchant": s.merchant,
@@ -242,6 +261,7 @@ def create_app(
                 "latest": str(s.latest),
                 "rise": str(s.latest - s.first),
                 "last_seen": s.last_seen.isoformat(),
+                "account": paid_with[s.ids[-1]],
                 "ids": s.ids,
             }
             for s in service.recurring(repo)
@@ -411,6 +431,26 @@ def create_app(
 
     app.add_middleware(LocalOnlyMiddleware, port=port, max_body=MAX_BYTES + 64 * 1024)
     return app
+
+
+def _waterfall(wf: Waterfall) -> dict[str, Any]:
+    return {
+        "available": True,
+        "from_total": str(wf.prev_total),
+        "to_total": str(wf.cur_total),
+        "difference": str(wf.difference),
+        "steps": [
+            {
+                "category": s.category,
+                "delta": str(s.delta),
+                "merchants": [
+                    {"merchant": m, "delta": str(d)}
+                    for m, d in sorted(s.merchants.items(), key=lambda kv: -abs(kv[1]))
+                ],
+            }
+            for s in wf.steps
+        ],
+    }
 
 
 def _month(text: str) -> tuple[int, int]:

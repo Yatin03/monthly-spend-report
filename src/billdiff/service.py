@@ -27,7 +27,7 @@ from billdiff.core.match import find_transfer_pairs
 from billdiff.core.reconcile import reconcile_bank, reconcile_card
 from billdiff.core.types import AccountKind, ParsedStatement, Period, Reconciliation, Txn
 from billdiff.parsers import parse_file
-from billdiff.store.repo import Account, Repo
+from billdiff.store.repo import Account, Repo, StoredStatement
 
 ZERO = Decimal("0.00")
 
@@ -336,14 +336,24 @@ def month_summary(repo: Repo, year: int, month: int) -> MonthSummary:
     return out
 
 
-def spend_rows(repo: Repo, year: int, month: int) -> list[SpendRow]:
+def _spending(rows: list[LedgerRow]) -> list[SpendRow]:
     return [
         SpendRow(category, row.merchant, spending_amount(row.kind, amount))
-        for row in ledger_rows(repo)
-        if row.month == f"{year}-{month:02d}" and row.kind in SPEND_KINDS
+        for row in rows
+        if row.kind in SPEND_KINDS
         for category, amount in row.parts
         if category != PEOPLE
     ]
+
+
+def spend_rows(repo: Repo, year: int, month: int) -> list[SpendRow]:
+    return _spending([r for r in ledger_rows(repo) if r.month == f"{year}-{month:02d}"])
+
+
+def in_statement(row: LedgerRow, statement: StoredStatement) -> bool:
+    """By date, not by source file: an overlapping row is stored under the first file only."""
+    period = statement.period
+    return row.account.id == statement.account_id and period.start <= row.txn.txn_date <= period.end
 
 
 def changes(repo: Repo, prev: tuple[int, int], cur: tuple[int, int]) -> Waterfall | None:
@@ -351,6 +361,21 @@ def changes(repo: Repo, prev: tuple[int, int], cur: tuple[int, int]) -> Waterfal
     if not (coverage(repo, *prev).complete and coverage(repo, *cur).complete):
         return None
     return what_changed(spend_rows(repo, *prev), spend_rows(repo, *cur))
+
+
+def statement_changes(repo: Repo, prev_id: int, cur_id: int) -> Waterfall:
+    """Waterfall between two statements of the same card or bank account."""
+    found = {s.id: s for s in repo.statements()}
+    prev, cur = found.get(prev_id), found.get(cur_id)
+    if prev is None or cur is None:
+        raise ValueError("no such statement")
+    if prev_id == cur_id or prev.account_id != cur.account_id:
+        raise ValueError("choose two different statements from the same account")
+    rows = ledger_rows(repo)
+    return what_changed(
+        _spending([r for r in rows if in_statement(r, prev)]),
+        _spending([r for r in rows if in_statement(r, cur)]),
+    )
 
 
 @dataclass(frozen=True, slots=True)

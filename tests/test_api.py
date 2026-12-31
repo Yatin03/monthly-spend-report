@@ -101,6 +101,55 @@ def test_every_spending_number_equals_the_transactions_behind_it(full: TestClien
         assert total(category=step["category"]) - before == Decimal(step["delta"])
 
 
+def test_any_two_months_can_be_compared(full: TestClient) -> None:
+    body = full.get("/api/changes?month=2026-11&against=2026-08").json()
+    for key, month in (("from_total", "2026-08"), ("to_total", "2026-11")):
+        assert body[key] == full.get(f"/api/overview?month={month}").json()["spending"]
+    assert sum(Decimal(s["delta"]) for s in body["steps"]) == Decimal(body["difference"])
+    assert full.get("/api/changes?month=2026-11&against=2026-11").status_code == 400
+
+
+def test_two_statements_of_one_card_can_be_compared(full: TestClient) -> None:
+    statements = full.get("/api/meta").json()["statements"]
+    oct_id, nov_id = [
+        s["id"]
+        for s in statements
+        if s["account"] == "Demo Card A ••9876" and s["start"][:7] in ("2026-10", "2026-11")
+    ]
+    body = full.get(f"/api/changes/statements?current={nov_id}&previous={oct_id}").json()
+
+    def total(statement: int, **more: str) -> Decimal:
+        query = {"statement": str(statement), "spend": "true"} | more
+        return Decimal(full.get("/api/transactions", params=query).json()["total"])
+
+    assert (total(oct_id), total(nov_id)) == (
+        Decimal(body["from_total"]),
+        Decimal(body["to_total"]),
+    )
+    assert body["steps"]
+    for step in body["steps"]:
+        name = step["category"]
+        assert total(nov_id, category=name) - total(oct_id, category=name) == Decimal(step["delta"])
+
+    other = next(s["id"] for s in statements if s["account"] == "Demo Card B ••5544")
+    for current, previous in ((nov_id, nov_id), (nov_id, other), (nov_id, 9999)):
+        url = f"/api/changes/statements?current={current}&previous={previous}"
+        assert full.get(url).status_code == 400
+    assert full.get("/api/transactions?statement=9999").json()["rows"] == []
+
+
+def test_card_breakdown_adds_up_to_the_total(full: TestClient) -> None:
+    body = full.get("/api/transactions?month=2026-11&spend=true").json()
+    assert len(body["accounts"]) == 3  # two cards, and rent from one bank
+    assert sum(Decimal(a["amount"]) for a in body["accounts"]) == Decimal(body["total"])
+
+
+def test_recurring_says_which_card_pays(full: TestClient) -> None:
+    paid = {r["merchant"]: r["account"] for r in full.get("/api/recurring").json()}
+    assert paid["NETFLIX SUBSCRIPTION"] == "Demo Card A ••9876"
+    assert paid["SPOTIFY PREMIUM"] == "Demo Card B ••5544"
+
+
 def test_first_month_has_nothing_to_compare(full: TestClient) -> None:
     body = full.get("/api/changes", params={"month": "2026-01"}).json()
     assert body["available"] is False and len(body["missing"]["2025-12"]) == 4

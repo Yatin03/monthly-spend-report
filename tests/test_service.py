@@ -82,6 +82,19 @@ def test_stated_period_completes_a_month(repo: Repo, review: Import) -> None:
     assert service.coverage(repo, 2026, 11).complete
 
 
+def test_overlapping_statements_each_keep_their_shared_rows(repo: Repo, review: Import) -> None:
+    head = "Date,Narration,Amount\n"
+    shared = "15/11/2026,ACME STORE,-40.00\n"
+    for text in (
+        f"{head}01/11/2026,ACME STORE,-10.00\n{shared}",
+        f"{head}{shared}20/11/2026,ACME STORE,-5.00\n",
+    ):
+        service.save_review(repo, review(text))
+    first, second = repo.statements()
+    wf = service.statement_changes(repo, first.id, second.id)
+    assert (wf.prev_total, wf.cur_total) == (D("50.00"), D("45.00"))
+
+
 def test_card_totals_reconcile_and_show_the_gap_and_due(repo: Repo, review: Import) -> None:
     text = CARD + (
         "02/11/2026,SHOP,8450.75,Dr\n03/11/2026,INTEREST CHARGED,236.00,Dr\n"
