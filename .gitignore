@@ -16,6 +16,7 @@ anonymised/
 *.sqlite
 *.sqlite3
 *.sqlcipher
+*.backup
 *.spendreport
 
 # Python / tooling
