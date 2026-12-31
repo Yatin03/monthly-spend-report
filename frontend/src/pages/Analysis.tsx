@@ -790,10 +790,10 @@ function Unlabelled({ items }: { items: Item[] }) {
     <p className="mt-3 rounded-lg bg-sunk p-3 text-sm">
       {percent}% has no category. The app does not know the name, or the bank did not print who was
       paid.{" "}
-      <a href="#/checks" className="link font-medium">
-        Set a category
+      <a href="#/label" className="link font-medium">
+        Label payments
       </a>{" "}
-      once, and it can apply to other payments with the same name.
+      lists them by name, biggest first.
     </p>
   );
 }
@@ -1072,7 +1072,14 @@ export function ChecksPage() {
       {found.map(([key, title, why]) => (
         <section key={key} className="panel">
           <h2>{title}</h2>
-          <p className="mt-1 mb-3 text-sm text-soft">{why}</p>
+          <p className="mt-1 mb-3 text-sm text-soft">
+            {why}{" "}
+            {key === "uncategorised" && (
+              <a href="#/label" className="link">
+                Label them by name
+              </a>
+            )}
+          </p>
           <TransactionList rows={biggestFirst(data[key]!, (t) => t.amount)} onChange={reload} />
         </section>
       ))}

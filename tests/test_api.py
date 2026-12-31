@@ -323,3 +323,22 @@ def test_every_flow_adds_up_and_opens_its_transactions(full: TestClient, account
     for f in [f for links in flows.values() for f in links if f["query"]]:
         behind = full.get("/api/transactions", params={"account": account, **f["query"]}).json()
         assert abs(Decimal(behind["total"])) == abs(Decimal(f["amount"])), f
+
+
+def test_label_screen_matches_the_spending_it_covers(client: TestClient) -> None:
+    rows = "Date,Narration,Amount\n01/11/2026,LANTERN BOOKS 50100123456789,-120.50\n"
+    token = upload(client, rows.encode()).json()["token"]
+    client.post("/api/import/commit", json={"tokens": [token]}, headers=WRITE)
+    [group] = client.get("/api/label").json()
+    assert (group["name"], group["amount"], group["named"]) == ("LANTERN BOOKS", "120.50", True)
+    assert "50100123456789" not in str(group)
+    for category in ("", "  ", "Uncategorised"):
+        body = {"ids": group["ids"], "category": category}
+        assert client.post("/api/label", json=body, headers=WRITE).status_code in (400, 422)
+    body = {"ids": group["ids"], "category": " Books "}
+    assert client.post("/api/label", json=body).status_code == 403
+    done = client.post("/api/label", json=body, headers=WRITE).json()
+    assert done == {"ids": group["ids"], "category": "Books", "replaced": {}}
+    assert client.get("/api/label").json() == []
+    assert client.post("/api/label/undo", json=done, headers=WRITE).json() == {"changed": 1}
+    assert client.get("/api/label").json() == [group]

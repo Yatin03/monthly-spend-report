@@ -18,6 +18,7 @@ BUSINESS_WORDS = set(
 )
 
 NO_PAYEE = "UPI, no name given"
+NO_NAME = frozenset({NO_PAYEE, "UNKNOWN"})  # payments to anyone, never one merchant
 UPI_WORDS = set(
     "MOB PAYMENT PAY PAID SENT FROM TO VIA USING FOR ON BY PH PHONE PHONEPE GPAY GOOGLE PAYTM BHIM "
     "CRED COLLECT INTENT REQUEST NA NO REMARKS REMARK BANK LTD LIMITED HDFC ICICI AXIS SBI KOTAK "
@@ -132,10 +133,13 @@ def _matches(pattern: str, text: str) -> bool:
 
 
 def categorise(description: str, own: tuple[Rule, ...] = ()) -> str:
-    """The user's rules first, then fees, then known merchants, then people."""
+    """The user's rules first, then fees, then known merchants, then people.
+
+    A rule covers only the exact name the user labelled, never a longer one that contains it.
+    """
     text, merchant = normalise_description(description), merchant_of(description)
     for rule in own:
-        if _matches(rule.pattern, text) or rule.pattern == merchant:
+        if rule.pattern == merchant:
             return rule.category
     if fee_type(text):
         return "Fees"

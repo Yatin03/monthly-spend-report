@@ -54,7 +54,8 @@ The Overview answers these questions:
 - **Which card paid?** A pie or bar chart by card and account. Every payment in the app also shows its card.
 
 Common Indian merchants are recognised by name. Anything else stays Uncategorised until you set a
-category in Check these, and your own choices always come first.
+category in Label payments, which lists them by name with the biggest first. Your own choices always
+come first.
 
 ## Supported formats
 

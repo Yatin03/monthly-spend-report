@@ -198,6 +198,28 @@ test("from what changed, to its transactions, to importing and correcting", asyn
     .selectOption({ label: "Jan 2027 (partial)" });
   await expect(page.getByText("These months cannot be compared yet")).toBeVisible();
 
+  // Label by name: the biggest is first, one choice covers the name, and it can be undone.
+  await page.getByRole("link", { name: "Label payments" }).click();
+  const heading = page.getByRole("heading", { name: /without a category/ });
+  await expect(heading).toContainText("5 payments without a category, ₹1,390.50 in total");
+  const names = page.locator("main li");
+  await expect(names).toHaveCount(3);
+  await expect(names.nth(1)).toContainText("refunded");
+  await expect(names.first()).toContainText("LANTERN VENTURES");
+  await page.getByLabel("Category for LANTERN VENTURES").selectOption("Shopping");
+  await expect(page.getByText("LANTERN VENTURES: 1 payment now in Shopping")).toBeVisible();
+  await expect(names).toHaveCount(2);
+  const tea = page.getByLabel("Category for LANTERN TEA", { exact: true });
+  await expect(page.getByLabel("Category for ELECTRONICS MART")).toBeFocused();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(names).toHaveCount(3);
+  await tea.selectOption("New category…");
+  await page.getByLabel("New category for LANTERN TEA").fill("Tea");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("LANTERN TEA: 3 payments now in Tea")).toBeVisible();
+  await expect(heading).toContainText("2 payments without a category, ₹1,330.50 in total");
+  await expect(page.getByLabel("Category for LANTERN VENTURES").locator("option")).toContainText(["Tea"]);
+
   expect(outside).toEqual([]);
   expect(problems).toEqual([]);
 });

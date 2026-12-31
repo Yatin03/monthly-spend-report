@@ -171,6 +171,12 @@ def test_the_users_own_rule_beats_a_known_merchant() -> None:
     assert categorise("UPI/SWIGGY/123", (Rule("SWIGGY", "Office lunch"),)) == "Office lunch"
 
 
+def test_a_rule_covers_only_the_exact_name() -> None:
+    rule = (Rule("LANTERN", "Rent"),)
+    assert categorise("LANTERN 4471", rule) == "Rent"
+    assert categorise("LANTERN BOOKS 4471", rule) == UNCATEGORISED
+
+
 def test_upi_merchant_is_the_payee_not_the_app_that_paid() -> None:
     line = "UPI/{}/Payment from PhonePe/HDFC BANK/412345678901"
     assert merchant_of(line.format("LANTERN BOOKS/lantern@ybl")) == "LANTERN BOOKS"

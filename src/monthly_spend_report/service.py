@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from monthly_spend_report.core import checks as rules
 from monthly_spend_report.core.categorise import (
-    NO_PAYEE,
+    NO_NAME,
     PEOPLE,
     UNCATEGORISED,
     Rule,
@@ -292,7 +292,7 @@ def label_again(repo: Repo) -> int:
 
     Only labels the app gave by itself are touched, and never one the user split.
     """
-    own, split_ids, changed = _category_rules(repo), set(repo.splits()), 0
+    own, split_ids, changed = dict(repo.user_rules()), set(repo.splits()), 0
     with repo.atomic():
         for t in repo.ledger():
             unsure = t.category == UNCATEGORISED or (
@@ -300,7 +300,9 @@ def label_again(repo: Repo) -> int:
             )
             if t.id is None or t.id in split_ids or not unsure:
                 continue
-            category = categorise(t.description, own)
+            if merchant_of(t.description) in own:  # the user has already decided about this name
+                continue
+            category = categorise(t.description)
             if category not in (UNCATEGORISED, t.category):
                 repo.set_category(t.id, category)
                 changed += 1
@@ -725,7 +727,7 @@ def _row(repo: Repo, txn_id: int) -> LedgerRow:
 def similar_rows(repo: Repo, txn_id: int, category: str) -> list[LedgerRow]:
     """Other rows from the same merchant that would change if this one became `category`."""
     target = _row(repo, txn_id)
-    if target.merchant == NO_PAYEE:  # payments to anyone, so one says nothing about the rest
+    if target.merchant in NO_NAME:
         return []
     return [
         r
@@ -742,9 +744,66 @@ def set_category(repo: Repo, txn_id: int, category: str, *, similar: bool) -> in
         for r in [target, *others]:
             repo.set_category(r.id, category)
         repo.set_splits(txn_id, [])
-        if similar and target.merchant != NO_PAYEE:
+        if similar and target.merchant not in NO_NAME:
             repo.add_rule(target.merchant, category)
     return 1 + len(others)
+
+
+@dataclass(slots=True)
+class Unlabelled:
+    """Spending without a category that has one name, or a single row that has no name."""
+
+    name: str
+    amount: Decimal = ZERO
+    rows: list[LedgerRow] = field(default_factory=list)
+
+
+def to_label(repo: Repo) -> list[Unlabelled]:
+    """What needs a category, biggest total first. A split is left out: the user made it."""
+    groups: dict[str | int, Unlabelled] = {}
+    for r in ledger_rows(repo):
+        if r.kind not in (Kind.SPENDING, Kind.REFUND) or len(r.parts) > 1:
+            continue
+        if r.txn.category != UNCATEGORISED:
+            continue
+        key = r.id if r.merchant in NO_NAME else r.merchant
+        group = groups.setdefault(key, Unlabelled(r.merchant))
+        group.amount += spending_amount(r.kind, r.txn.amount)
+        group.rows.append(r)
+    return sorted(groups.values(), key=lambda g: -abs(g.amount))
+
+
+def label_group(repo: Repo, ids: set[int], category: str) -> tuple[list[int], dict[str, str]]:
+    """Label these rows, and their names in future imports. Rows with a category are not touched.
+
+    Returns what `undo_label` needs: the rows changed, and any rules that were replaced.
+    """
+    if category == UNCATEGORISED:
+        raise ValueError("choose a category")
+    rows = [r for g in to_label(repo) for r in g.rows if r.id in ids]
+    names = {r.merchant for r in rows} - NO_NAME
+    replaced = {name: c for name, c in repo.user_rules() if name in names}
+    with repo.atomic():
+        for r in rows:
+            repo.set_category(r.id, category)
+        for name in names:
+            repo.add_rule(name, category)
+    return [r.id for r in rows], replaced
+
+
+def undo_label(repo: Repo, ids: set[int], category: str, replaced: dict[str, str]) -> int:
+    """Put back what `label_group` changed. A row given another category since then is kept."""
+    rows = [r for r in ledger_rows(repo) if r.id in ids and r.txn.category == category]
+    rules_now = dict(repo.user_rules())
+    with repo.atomic():
+        for r in rows:
+            repo.set_category(r.id, UNCATEGORISED)
+        for name in {r.merchant for r in rows}:
+            if rules_now.get(name) == category:
+                repo.delete_rule(name)
+                if name in replaced:
+                    repo.add_rule(name, replaced[name])
+    return len(rows)
 
 
 def set_note(repo: Repo, txn_id: int, note: str) -> None:

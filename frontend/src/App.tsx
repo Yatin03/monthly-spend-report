@@ -13,6 +13,7 @@ import {
   Repeat,
   Settings,
   Sun,
+  Tags,
   Upload,
   Workflow,
   type LucideIcon,
@@ -30,6 +31,7 @@ import {
   SpendingPage,
 } from "./pages/Analysis";
 import { ImportPage } from "./pages/Import";
+import { LabelPage } from "./pages/Label";
 import { AccountsPage, SettingsPage, TransactionsPage } from "./pages/Records";
 import { TransactionList } from "./Transactions";
 import {
@@ -54,6 +56,7 @@ const GROUPS: [string, PageEntry[]][] = [
       ["flow", "Money flow", FlowPage, Workflow],
       ["recurring", "Recurring", RecurringPage, Repeat],
       ["fees", "Fees", FeesPage, Percent],
+      ["label", "Label payments", LabelPage, Tags],
       ["checks", "Check these", ChecksPage, ListChecks],
     ],
   ],
@@ -159,7 +162,7 @@ function Shell({ meta, reload }: { meta: Meta; reload: () => void }) {
   }, [name]);
 
   // Pages with their own working state are not remounted when data changes.
-  const key = ["import", "transactions", "checks"].includes(path) ? path : `${path}-${version}`;
+  const key = ["import", "transactions", "checks", "label"].includes(path) ? path : `${path}-${version}`;
 
   return (
     <AppContext value={state}>

@@ -219,3 +219,63 @@ def test_labelling_a_upi_payment_without_a_payee_changes_only_that_one(repo: Rep
     assert service.set_category(repo, first, "Rent", similar=True) == 1
     assert sorted(t.category for t in repo.ledger()) == ["Rent", "Uncategorised", "Uncategorised"]
     assert repo.user_rules() == []
+
+
+LABELS = """Date,Narration,Amount
+01/11/2026,LANTERN BOOKS 11,-100.00
+02/11/2026,LANTERN BOOKS 12,-250.50
+03/11/2026,LANTERN CLUB 13,-300.00
+04/11/2026,UPI/MOB/412345678901/Paid via CRED,-900.00
+05/11/2026,UPI/MOB/412345678902/Paid via CRED,-50.00
+06/11/2026,881234,-20.00
+07/11/2026,881235,-10.00
+08/11/2026,SALARY NOV,5000.00
+"""
+
+
+def _labels(repo: Repo) -> dict[int, str]:
+    return {t.txn_date.day: t.category for t in repo.ledger()}
+
+
+def test_labelling_a_name_changes_only_that_name_and_can_be_undone(repo: Repo) -> None:
+    r = service.review_import(
+        repo, filename="a.csv", data=LABELS.encode(), account_kind=AccountKind.BANK
+    )
+    service.save_review(repo, r)
+    before = _labels(repo)
+    groups = service.to_label(repo)
+    assert [(g.name, str(g.amount), len(g.rows)) for g in groups] == [
+        ("UPI, no name given", "900.00", 1),
+        ("LANTERN BOOKS", "350.50", 2),
+        ("LANTERN CLUB", "300.00", 1),
+        ("UPI, no name given", "50.00", 1),
+        ("UNKNOWN", "20.00", 1),
+        ("UNKNOWN", "10.00", 1),
+    ]
+    books = {row.id for row in groups[1].rows}
+    ids, replaced = service.label_group(repo, books, "Books")
+    assert set(ids) == books and _labels(repo) == before | {1: "Books", 2: "Books"}
+    assert repo.user_rules() == [("LANTERN BOOKS", "Books")]
+    assert service.label_group(repo, books, "Rent") == ([], {})  # already has a category
+    assert service.label_again(repo) == 0
+
+    assert service.undo_label(repo, books, "Books", replaced) == 2
+    assert _labels(repo) == before and repo.user_rules() == []
+
+    one = {groups[0].rows[0].id}
+    service.label_group(repo, one, "Rent")
+    assert _labels(repo) == before | {4: "Rent"} and repo.user_rules() == []
+
+
+def test_undo_brings_back_an_older_rule_and_keeps_later_choices(repo: Repo) -> None:
+    r = service.review_import(
+        repo, filename="a.csv", data=LABELS.encode(), account_kind=AccountKind.BANK
+    )
+    service.save_review(repo, r)
+    repo.add_rule("LANTERN BOOKS", "Gifts")
+    first, second = (t.id or 0 for t in repo.ledger()[:2])
+    ids, replaced = service.label_group(repo, {first, second}, "Books")
+    service.set_category(repo, second, "Study", similar=False)
+    assert service.undo_label(repo, set(ids), "Books", replaced) == 1
+    assert (_labels(repo)[1], _labels(repo)[2]) == ("Uncategorised", "Study")
+    assert repo.user_rules() == [("LANTERN BOOKS", "Gifts")]

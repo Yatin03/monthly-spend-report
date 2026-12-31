@@ -3,7 +3,7 @@ import { chromium } from "@playwright/test";
 
 const out = process.argv[2];
 const browser = await chromium.launch();
-const pages = ["", "changes", "spending", "recurring", "fees", "checks", "transactions", "accounts", "import", "settings"];
+const pages = ["", "changes", "spending", "recurring", "fees", "label", "checks", "transactions", "accounts", "import", "settings"];
 await Promise.all(
   [
     ["light", { width: 1280, height: 900 }],

@@ -191,8 +191,8 @@ export function SettingsPage() {
       <section className="panel">
         <h2>Your category rules</h2>
         <p className="mt-1 text-sm text-soft">
-          Added when you change a category for all similar transactions. Deleting a rule affects
-          future imports only.
+          Added when you label a name, or change a category for all similar transactions. Deleting a
+          rule affects future imports only.
         </p>
         {rules.data?.length === 0 && <p className="mt-4 text-sm">No rules of your own yet.</p>}
         <ul className="mt-3">

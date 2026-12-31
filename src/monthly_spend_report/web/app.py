@@ -12,15 +12,15 @@ import time
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from monthly_spend_report import service
-from monthly_spend_report.core.categorise import DEFAULT_RULES, PEOPLE, UNCATEGORISED
+from monthly_spend_report.core.categorise import DEFAULT_RULES, NO_NAME, PEOPLE, UNCATEGORISED
 from monthly_spend_report.core.classify import SPEND_KINDS, spending_amount
 from monthly_spend_report.core.compare import Waterfall
 from monthly_spend_report.core.money import MoneyError, parse_amount
@@ -41,9 +41,21 @@ DELETE_PHRASE = "DELETE ALL DATA"
 ZERO = Decimal("0.00")
 
 
+Category = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+
+
 class CategoryBody(BaseModel):
-    category: str = Field(min_length=1, max_length=60)
+    category: Category
     similar: bool = False
+
+
+class LabelBody(BaseModel):
+    ids: set[int] = Field(min_length=1, max_length=10_000)
+    category: Category
+
+
+class UndoLabelBody(LabelBody):
+    replaced: dict[str, Category] = {}
 
 
 class NoteBody(BaseModel):
@@ -374,8 +386,35 @@ def create_app(
 
     @app.post("/api/transactions/{txn_id}/category")
     async def set_category(txn_id: int, body: CategoryBody) -> dict[str, int]:
-        changed = service.set_category(repo, txn_id, body.category.strip(), similar=body.similar)
+        changed = service.set_category(repo, txn_id, body.category, similar=body.similar)
         return {"changed": changed}
+
+    @app.get("/api/label")
+    async def to_label() -> list[dict[str, Any]]:
+        return [
+            {
+                "name": g.name,
+                "named": g.name not in NO_NAME,
+                "amount": str(g.amount),
+                "ids": [r.id for r in g.rows],
+                "accounts": sorted({r.account_label for r in g.rows}),
+                "last": g.rows[-1].txn.txn_date.isoformat(),
+                "description": hide_numbers(g.rows[-1].txn.description),
+            }
+            for g in service.to_label(repo)
+        ]
+
+    @app.post("/api/label")
+    async def label(body: LabelBody) -> dict[str, Any]:
+        try:
+            ids, replaced = service.label_group(repo, body.ids, body.category)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ids": ids, "category": body.category, "replaced": replaced}
+
+    @app.post("/api/label/undo")
+    async def undo_label(body: UndoLabelBody) -> dict[str, int]:
+        return {"changed": service.undo_label(repo, body.ids, body.category, body.replaced)}
 
     @app.post("/api/transactions/{txn_id}/note")
     async def set_note(txn_id: int, body: NoteBody) -> dict[str, bool]:

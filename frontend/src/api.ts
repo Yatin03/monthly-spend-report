@@ -69,6 +69,21 @@ export type Changes =
       difference: string;
       steps: ChangeStep[];
     };
+/** Payments with one name and no category, or a single payment without a name. */
+export interface Unlabelled {
+  name: string;
+  named: boolean;
+  amount: string;
+  ids: number[];
+  accounts: string[];
+  last: string;
+  description: string;
+}
+export interface Labelled {
+  ids: number[];
+  category: string;
+  replaced: Record<string, string>;
+}
 export interface Item {
   name: string;
   amount: string;

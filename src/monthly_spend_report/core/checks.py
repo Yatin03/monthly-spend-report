@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal
 from statistics import median
 
-from monthly_spend_report.core.categorise import NO_PAYEE
+from monthly_spend_report.core.categorise import NO_NAME
 
 DUPLICATE_DAYS = 3
 UNUSUAL_TIMES = 3
@@ -43,7 +43,7 @@ class Standing:
 def by_merchant(charges: Sequence[Charge]) -> dict[str, list[Charge]]:
     groups: dict[str, list[Charge]] = defaultdict(list)
     for c in sorted(charges, key=lambda c: (c.day, c.id)):
-        if c.merchant != NO_PAYEE:  # these are not one merchant
+        if c.merchant not in NO_NAME:
             groups[c.merchant].append(c)
     return groups
 
