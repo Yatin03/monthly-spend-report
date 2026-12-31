@@ -80,6 +80,7 @@ test("from what changed, to its transactions, to importing and correcting", asyn
   await box.click({ force: true });
   await expect(dialog.getByRole("heading", { name: "Uncategorised, Nov 2026" })).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
   await page.getByRole("main").getByText("Groceries", { exact: true }).click({ force: true });
   await expect(dialog.getByRole("listitem").nth(1)).toBeVisible();
   const amounts = (await dialog.getByRole("listitem").allInnerTexts()).map((text) =>
@@ -220,6 +221,21 @@ test("from what changed, to its transactions, to importing and correcting", asyn
   await expect(heading).toContainText("2 payments without a category, ₹1,330.50 in total");
   await expect(page.getByLabel("Category for LANTERN VENTURES").locator("option")).toContainText(["Tea"]);
 
+  // Make a backup before the reset below.
+  await page.getByRole("link", { name: "Settings" }).click();
+  const backup = page.getByRole("region", { name: "Make a backup" });
+  await backup.getByLabel(/^New password/).fill("lantern river");
+  await backup.getByLabel("Same password again").fill("lantern rivet");
+  await expect(backup).toContainText("The passwords are not the same yet.");
+  await expect(backup.getByRole("button", { name: "Make a backup" })).toBeDisabled();
+  await backup.getByLabel("Same password again").fill("lantern river");
+  const [saved] = await Promise.all([
+    page.waitForEvent("download"),
+    backup.getByRole("button", { name: "Make a backup" }).click(),
+  ]);
+  expect(saved.suggestedFilename()).toMatch(/^monthly-spend-report-[\d-]+\.backup$/);
+  await expect(backup).toContainText("The backup is ready.");
+
   // Reset one month: it says what goes, asks twice, and leaves the other months alone.
   await page.getByRole("link", { name: "Settings" }).click();
   const reset = page.getByRole("region", { name: "Reset a month" });
@@ -232,6 +248,21 @@ test("from what changed, to its transactions, to importing and correcting", asyn
   await expect(reset).toContainText("Feb 2027 is reset. 3 transactions were deleted.");
   await expect(reset.getByLabel("Month to reset").locator("option").nth(1)).toHaveText("Jan 2027");
   await expect(page.getByText("LANTERN TEA is Tea")).toBeVisible();
+
+  // The backup brings the month back, but only with the right password and a clear yes.
+  const restore = page.getByRole("region", { name: "Restore a backup" });
+  await restore.getByLabel("Backup file").setInputFiles(await saved.path());
+  await restore.getByLabel("Its password").fill("not this one");
+  await page.keyboard.press("Enter");
+  await expect(restore.getByRole("alert")).toContainText("This password does not open the file.");
+  expect(problems.splice(0)).toEqual([expect.stringContaining("400")]); // the browser logs it
+  await restore.getByLabel("Its password").fill("lantern river");
+  await restore.getByRole("button", { name: "Check this backup" }).click();
+  await expect(restore).toContainText("In the backup:");
+  await expect(reset.getByLabel("Month to reset").locator("option").nth(1)).toHaveText("Jan 2027");
+  await restore.getByRole("button", { name: "Replace it with the backup" }).click();
+  await expect(restore).toContainText(/Restored \d+ transactions from 5 accounts/);
+  await expect(reset.getByLabel("Month to reset").locator("option").nth(1)).toHaveText("Feb 2027");
 
   expect(outside).toEqual([]);
   expect(problems).toEqual([]);

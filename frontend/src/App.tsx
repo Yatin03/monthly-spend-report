@@ -300,7 +300,10 @@ function Shell({ meta, reload }: { meta: Meta; reload: () => void }) {
           </main>
         </div>
       </div>
-      {drill && <DrillDialog {...drill} onClose={() => setDrill(null)} />}
+      {drill && (
+        // The browser says "closed" a moment late. With its own key, an old dialog cannot close a new one.
+        <DrillDialog key={queryString(drill.query)} {...drill} onClose={() => setDrill(null)} />
+      )}
     </AppContext>
   );
 }
@@ -313,9 +316,14 @@ function FirstRun() {
         Import statements from your bank accounts and cards. With two complete months, Monthly Spend Report
         shows what made your spending go up or down.
       </p>
-      <a href="#/import" className="btn btn-main mt-6">
-        Import statements
-      </a>
+      <div className="mt-6 flex flex-wrap gap-2">
+        <a href="#/import" className="btn btn-main">
+          Import statements
+        </a>
+        <a href="#/settings" className="btn">
+          Restore a backup
+        </a>
+      </div>
       <p className="mt-6 max-w-xl text-sm text-soft">
         Everything stays on this computer, in an encrypted database. Your files are read once and
         not kept. To look around first, choose Sample, then Open Sample Data in the Mac app's menu bar,

@@ -4,6 +4,7 @@ import { post, queryString, useApi, type Found, type MonthReset } from "../api";
 import { monthName, periodName } from "../money";
 import { TransactionList } from "../Transactions";
 import { AccountName, Amount, Loading, useApp } from "../ui";
+import { Backup, PASSWORD_FIELD, Restore } from "./Backup";
 
 export function TransactionsPage() {
   const { meta } = useApp();
@@ -220,6 +221,8 @@ export function SettingsPage() {
           ))}
         </ul>
       </section>
+      <Backup />
+      <Restore />
       <ResetMonth />
       <section className="panel">
         <h2>Delete all data</h2>
@@ -362,6 +365,16 @@ function ResetPlan({ month, onDone }: { month: string; onDone: (plan: MonthReset
         then, their other days stay but show as not verified.
       </p>
       <StatementList plan={plan} />
+      <p className="mt-3">
+        <button
+          type="button"
+          className="link"
+          onClick={() => document.getElementById(PASSWORD_FIELD)?.focus()}
+        >
+          Make a backup first
+        </button>{" "}
+        to be able to go back.
+      </p>
       <div className="mt-4 flex flex-wrap gap-2">
         {sure ? (
           <>

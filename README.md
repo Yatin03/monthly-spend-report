@@ -57,6 +57,10 @@ Common Indian merchants are recognised by name. Anything else stays Uncategorise
 category in Label payments, which lists them by name with the biggest first. Your own choices always
 come first.
 
+**Make a backup** in Settings saves everything in one file, encrypted with a password you choose. Restore
+it there on this Mac or another one. The database itself cannot be copied to another Mac, because its key
+stays in this Mac's Keychain. The app does not keep the backup password, and nothing can recover it.
+
 Imported something wrong? **Settings, Reset a month** deletes one month's transactions and lists the
 statements to import again. Days of those statements in other months are kept.
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 import time
 from datetime import date
 from decimal import Decimal
@@ -29,6 +30,7 @@ from monthly_spend_report.export import transactions_csv
 from monthly_spend_report.parsers import MAX_BYTES, KindNeeded, UnsupportedFile, is_pdf, read_rows
 from monthly_spend_report.parsers.pdf import PasswordNeeded
 from monthly_spend_report.parsers.table import ROLES, TableError
+from monthly_spend_report.store.backup import BackupError, Contents, contents, make_backup, restore
 from monthly_spend_report.store.repo import Repo
 from monthly_spend_report.web.security import LocalOnlyMiddleware
 
@@ -75,6 +77,10 @@ class CommitBody(BaseModel):
     tokens: list[str]
 
 
+class BackupBody(BaseModel):
+    password: str = Field(min_length=8, max_length=200)
+
+
 class DeleteBody(BaseModel):
     confirm: str
 
@@ -84,6 +90,7 @@ def create_app(
 ) -> FastAPI:
     app = FastAPI(title="Monthly Spend Report", docs_url=None, redoc_url=None, openapi_url=None)
     pending: dict[str, tuple[float, service.ImportReview]] = {}
+    backups: dict[str, bytes] = {}  # the last one made, encrypted, until it is saved
 
     @app.exception_handler(service.NoSuchTransaction)
     async def not_found(_: Request, __: Exception) -> JSONResponse:
@@ -476,6 +483,47 @@ def create_app(
         log.info("all data deleted")
         return {"ok": True}
 
+    # --- backup ----------------------------------------------------------------------
+    @app.post("/api/backup")
+    async def backup(body: BackupBody) -> dict[str, str]:
+        try:
+            data = make_backup(repo, body.password)
+        except BackupError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        backups.clear()
+        token = secrets.token_urlsafe(16)
+        backups[token] = data
+        log.info("backup made")
+        return {"token": token}
+
+    @app.get("/api/backup/{token}")
+    async def backup_file(token: str) -> Response:
+        if token not in backups:
+            raise HTTPException(404, "make the backup again")
+        name = f"monthly-spend-report-{date.today().isoformat()}.backup"
+        return Response(
+            backups[token],
+            media_type="application/octet-stream",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
+
+    @app.post("/api/restore")
+    async def restore_backup(
+        file: UploadFile = File(...),  # noqa: B008
+        password: str = Form(..., max_length=200),
+        replace: bool = Form(False),
+    ) -> dict[str, Any]:
+        """Without `replace` this only checks the file and says what is in it."""
+        now = contents(repo)
+        try:
+            found = restore(repo, await file.read(MAX_BYTES + 1), password, keep=replace)
+        except BackupError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if replace:
+            pending.clear()
+            log.info("backup restored")
+        return {"backup": _contents(found), "now": _contents(now)}
+
     # --- importing -------------------------------------------------------------------
     @app.post("/api/import/review")
     async def import_review(
@@ -642,6 +690,15 @@ def _txn(r: service.LedgerRow) -> dict[str, Any]:
         "splits": [{"category": c, "amount": str(abs(a))} for c, a in r.parts]
         if len(r.parts) > 1
         else [],
+    }
+
+
+def _contents(c: Contents) -> dict[str, Any]:
+    return {
+        "transactions": c.transactions,
+        "accounts": c.accounts,
+        "start": _text(c.start),
+        "end": _text(c.end),
     }
 
 

@@ -79,6 +79,12 @@ export interface Unlabelled {
   last: string;
   description: string;
 }
+export interface BackupContents {
+  transactions: number;
+  accounts: number;
+  start: string;
+  end: string;
+}
 export interface MonthReset {
   transactions: number;
   by_hand: number;
