@@ -16,7 +16,7 @@ test("from what changed, to its transactions, to importing and correcting", asyn
 
   // The hero opens into merchants, then into transactions. Keyboard only.
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("You spent");
+  await expect(page.getByRole("heading", { name: /^You spent/ })).toBeVisible();
   await page.getByRole("combobox", { name: "Month", exact: true }).selectOption("2026-11");
   const step = page.getByRole("list", { name: "Changes by category" }).getByRole("button").first();
   await step.focus();
@@ -35,21 +35,33 @@ test("from what changed, to its transactions, to importing and correcting", asyn
   await compare.getByRole("combobox", { name: "Compare with" }).selectOption("2026-08");
   await expect(page.getByText(/compared with Aug 2026/)).toBeVisible();
   await compare.getByRole("combobox", { name: "Compare", exact: true }).selectOption("Demo Card B ••5544");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("with Demo Card B ••5544");
+  await expect(page.getByRole("heading", { name: /with Demo Card B ••5544$/ })).toBeVisible();
   await expect(page.getByText(/compared with 1 Nov to 30 Nov 2026/)).toBeVisible();
   await expect(page.getByText("Not verified: 1 Dec to 31 Dec 2026")).toBeVisible();
 
   // The biggest category opens to show which card paid.
-  const most = page.getByRole("region", { name: "Where you spent the most in Nov" });
+  const most = page.getByRole("region", { name: "Where you spent the most" });
   await most.getByRole("button", { name: /show transactions for Groceries/ }).click();
   await expect(dialog).toContainText("Paid with Demo Card A ••9876");
   await page.keyboard.press("Escape");
-  const paid = page.getByRole("region", { name: "Which card or account paid in Nov" });
+  const paid = page.getByRole("region", { name: "Which card or account paid" });
   await expect(paid.getByRole("listitem")).toHaveCount(3);
   await page.getByRole("button", { name: /show transactions for Spending, Nov 2026/ }).last().click();
   await dialog.getByRole("button", { name: /Spending, Nov 2026, Demo Card B/ }).click();
   await expect(dialog.getByRole("heading", { name: "Spending, Nov 2026, Demo Card B" })).toBeVisible();
   await page.keyboard.press("Escape");
+
+  // Quiet costs are called out, and a price rise says what it was before.
+  const quiet = page.getByRole("region", { name: "Subscriptions, fees and hidden charges" });
+  await expect(quiet).toContainText("Now ₹699.00 a month, up from ₹649.00 in Jun 2026");
+  await quiet.getByRole("button", { name: /show transactions for Hidden charges/ }).click();
+  await expect(dialog).toContainText("FOREX MARKUP");
+  await page.keyboard.press("Escape");
+
+  // The trend picks a month, and the key figures follow it.
+  await page.getByRole("button", { name: /^Aug 2026, ₹/ }).click();
+  await expect(page.getByRole("region", { name: "Aug 2026 in figures" })).toContainText("than Jul");
+  await page.getByRole("button", { name: /^Nov 2026, ₹/ }).click();
 
   // Hiding amounts leaves no rupee figure on the page.
   await page.getByRole("button", { name: "Hide amounts" }).click();
@@ -67,6 +79,23 @@ test("from what changed, to its transactions, to importing and correcting", asyn
   await expect(page.getByText("1 Jan 2027 to 31 Jan 2027")).toBeVisible();
   await page.getByRole("button", { name: "Save statement" }).click();
   await expect(page.getByText("Saved 1 statement")).toBeVisible();
+
+  // Several files at once: the account is typed once, then all are checked and saved together.
+  const month = (m: string) => ({
+    name: `feb-${m}.csv`,
+    mimeType: "text/csv",
+    buffer: Buffer.from(`Date,Narration,Amount\n0${m}/02/2027,LANTERN TEA ${m},-${m}0.00\n`),
+  });
+  await page.getByLabel("Statement files").setInputFiles([month("1"), month("2"), month("3")]);
+  const first = page.getByRole("region", { name: "feb-1.csv" });
+  await first.getByRole("combobox", { name: "Account" }).selectOption("New account");
+  await first.getByLabel("Account name").fill("Lantern Bank");
+  await first.getByLabel("Last 4 digits").fill("4321");
+  await first.getByRole("button", { name: "Use this account for every file" }).click();
+  await page.getByRole("button", { name: "Check all 3 files" }).click();
+  await expect(page.getByText("3 files, 3 ready to save")).toBeVisible();
+  await page.getByRole("button", { name: "Save all 3" }).click();
+  await expect(page.getByText("Saved 3 statements")).toBeVisible();
 
   // Correct a category from the transactions list.
   await page.getByRole("link", { name: "Transactions" }).click();

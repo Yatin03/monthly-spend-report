@@ -44,6 +44,7 @@ export interface Due {
   gap: string | null;
 }
 export interface Overview {
+  previous: { month: string; income: string; spending: string } | null;
   income: string;
   spending: string;
   people: string;
@@ -72,6 +73,28 @@ export type Changes =
 export interface Item {
   name: string;
   amount: string;
+}
+export interface Charge {
+  name: string;
+  month: string;
+  year: string;
+  ids: number[];
+  account: string;
+  was: string | null;
+  was_until: string;
+}
+export interface ChargeGroup {
+  month: string;
+  year: string;
+  ids: number[];
+  items: Charge[];
+}
+export interface Charges {
+  first_month: string;
+  subscriptions: ChargeGroup;
+  unlabelled: ChargeGroup;
+  fees: ChargeGroup;
+  hidden: ChargeGroup;
 }
 export interface Found {
   total: string;

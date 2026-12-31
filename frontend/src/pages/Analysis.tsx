@@ -1,16 +1,28 @@
+import {
+  ArrowDown,
+  ArrowUp,
+  CreditCard,
+  Repeat,
+  SearchAlert,
+  type LucideIcon,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
   useApi,
   type Changes,
+  type Charge,
+  type ChargeGroup,
+  type Charges,
   type Item,
   type Overview,
+  type Query,
   type StatementInfo,
   type Txn,
 } from "../api";
 import { TransactionList } from "../Transactions";
 import { AccountName, Amount, Direction, Drill, Loading, Notice, Status, useApp } from "../ui";
 import { Waterfall, type Side } from "../Waterfall";
-import { dayName, monthName, periodName, share, toPaise } from "../money";
+import { dayName, format, fromPaise, monthName, periodName, share, toPaise } from "../money";
 
 const days = (s: StatementInfo) => (Date.parse(s.end) - Date.parse(s.start)) / 86_400_000 + 1;
 
@@ -47,7 +59,7 @@ function ChangeStory({ level }: { level: "category" | "merchant" }) {
     : `changes?month=${to.key}&against=${from?.key ?? ""}`;
   return (
     <>
-      <div className="mb-6 grid gap-3 sm:grid-cols-3" role="group" aria-label="What to compare">
+      <div className="mb-5 grid gap-3 sm:grid-cols-3" role="group" aria-label="What to compare">
         <Pick
           label="Compare"
           value={account}
@@ -160,7 +172,7 @@ function Story({
   const where = account ? `with ${account}` : `in ${monthName(to.key, false)}`;
   return (
     <>
-      <h1 className="text-3xl leading-tight sm:text-4xl">
+      <h2 className="text-2xl leading-tight tracking-tight text-balance sm:text-[1.75rem]">
         {difference === 0n ? (
           `You spent the same ${where}`
         ) : (
@@ -169,8 +181,8 @@ function Story({
             {where}
           </>
         )}
-      </h1>
-      <p className="mt-2 mb-6 text-soft">
+      </h2>
+      <p className="mt-1.5 mb-5 text-soft">
         {difference !== 0n && pushing.length > 0
           ? `Mostly ${pushing.map((s) => s.category).join(" and ")}, compared with ${from.label}.`
           : `Compared with ${from.label}.`}
@@ -187,7 +199,7 @@ function NotComparable({ data }: { data: Extract<Changes, { available: false }> 
   const { month } = useApp();
   return (
     <>
-      <h1 className="mb-4">What changed in {monthName(month)}</h1>
+      <h2 className="mb-4">What changed in {monthName(month)}</h2>
       <Notice title="These months cannot be compared yet">
         <p>Only complete months are compared, so a missing statement never looks like a saving.</p>
         <ul className="mt-2 space-y-1">
@@ -210,123 +222,404 @@ function NotComparable({ data }: { data: Extract<Changes, { available: false }> 
 export function OverviewPage() {
   const { month } = useApp();
   const { data, error } = useApi<Overview>(`overview?month=${month}`);
+  const spending = useApi<Record<Group, Item[]>>(`spending?month=${month}`);
+  const charges = useApi<Charges>(`charges?month=${month}`);
+  if (!data || !spending.data || !charges.data)
+    return <Loading error={error ?? spending.error ?? charges.error} />;
   return (
     <div className="space-y-5">
-      <section className="panel">
-        <ChangeStory level="category" />
-      </section>
-      {!data ? (
-        <Loading error={error} />
-      ) : (
-        <>
-          {!data.complete && (
-            <Notice title={`${monthName(month)} is a partial month`}>
-              Not fully covered: {data.missing_accounts.join(", ")}. The figures below may be low.
-            </Notice>
-          )}
-          <WhereAndHow>
-            <Dues dues={data.dues} />
-          </WhereAndHow>
-          <section className="panel" aria-labelledby="month-h">
-            <h2 id="month-h">{monthName(month)} in and out</h2>
-            <dl className="mt-3">
-              <Line name="Income" value={data.income} query={{ month, kind: "income" }} />
-              <Line name="Spending" value={data.spending} query={{ month, spend: "true" }} />
-              <Line
-                name="Payments to people"
-                value={data.people}
-                query={{ month, spend: "true", category: "Payments to people" }}
-              />
-              <div className="flex justify-between gap-4 border-t-2 border-ink py-3 font-semibold">
-                <dt>Net</dt>
-                <dd>
-                  <Drill
-                    value={data.net}
-                    title={`Income and spending, ${monthName(month)}`}
-                    query={{ month, kind: "income,spending,fee,refund,emi_principal" }}
-                  />
-                </dd>
-              </div>
-            </dl>
-            {toPaise(data.other_credits) > 0n && (
-              <p className="mt-2 text-sm text-soft">
-                Another{" "}
-                <Drill
-                  value={data.other_credits}
-                  title="Money in that is not labelled as income"
-                  query={{ month, kind: "other_credit" }}
-                />{" "}
-                came in but is not labelled as income, so it is left out.
-              </p>
-            )}
-            {Object.entries(data.foreign).map(([code, value]) => (
-              <p key={code} className="mt-2 text-sm text-soft">
-                <Amount value={value} currency={code} /> spent with no rupee amount printed. It is
-                not in these totals.
-              </p>
-            ))}
-          </section>
-        </>
+      {!data.complete && (
+        <Notice title={`${monthName(month)} is a partial month`}>
+          Not fully covered: {data.missing_accounts.join(", ")}. The figures below may be low.
+        </Notice>
       )}
-    </div>
-  );
-}
-
-/** What the money went on, beside which card paid. Children sit under the shorter column. */
-function WhereAndHow({ children }: { children: ReactNode }) {
-  const { month } = useApp();
-  const { data, error } = useApi<Record<Group, Item[]>>(`spending?month=${month}`);
-  const [group, setGroup] = useState<"category" | "merchant">("category");
-  if (!data) return <Loading error={error} />;
-  const more = data[group].length - TOP;
-  return (
-    <div className="grid items-start gap-5 lg:grid-cols-2">
-      <section className="panel" aria-labelledby="most-h">
-        <h2 id="most-h" className="mb-3">
-          Where you spent the most in {monthName(month, false)}
-        </h2>
-        <Choice
-          label="Show the most by"
-          value={group}
-          options={[
-            ["category", "Category"],
-            ["merchant", "Merchant"],
-          ]}
-          onChange={setGroup}
-        />
-        <SpendBars items={data[group]} group={group} limit={TOP} />
-        {more > 0 && (
-          <a href="#/spending" className="link mt-3 inline-block text-sm font-medium">
-            See {more} more in Spending
-          </a>
-        )}
-      </section>
-      <div className="space-y-5">
-        <section className="panel" aria-labelledby="paid-with-h">
-          <h2 id="paid-with-h">Which card or account paid in {monthName(month, false)}</h2>
-          <p className="mt-1 mb-4 text-sm text-soft">
-            Open an amount to see its payments. Card bills and transfers are not counted twice.
-          </p>
-          <SpendBars items={data.account} group="account" />
-          <a href="#/transactions" className="link mt-3 inline-block text-sm font-medium">
-            Find a payment and the card it used
-          </a>
-        </section>
-        {children}
+      <Figures data={data} />
+      <CallOuts data={charges.data} />
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+        <div className="space-y-5">
+          <section className="panel" aria-label="What changed">
+            <ChangeStory level="category" />
+          </section>
+          <Trend items={spending.data.month} />
+        </div>
+        <div className="space-y-5">
+          <Most data={spending.data} />
+          <section className="panel" aria-labelledby="paid-with-h">
+            <h2 id="paid-with-h">Which card or account paid</h2>
+            <p className="mt-1 mb-3 text-sm text-soft">
+              {monthName(month)}. Card bills and transfers are not counted twice.
+            </p>
+            <SpendBars items={spending.data.account} group="account" />
+            <a href="#/transactions" className="link mt-3 inline-block text-sm font-medium">
+              Find a payment and the card it used
+            </a>
+          </section>
+          <Dues dues={data.dues} />
+        </div>
       </div>
     </div>
   );
 }
 
-function Line({ name, value, query }: { name: string; value: string; query: Record<string, string> }) {
+/** The month at a glance. Changes are shown only when both months are complete. */
+function Figures({ data }: { data: Overview }) {
   const { month } = useApp();
+  const next = data.dues
+    .filter((d) => toPaise(d.remaining) > 0n)
+    .sort((a, b) => (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999"))[0];
+  const name = monthName(month);
   return (
-    <div className="flex justify-between gap-4 border-t border-line py-3">
-      <dt>{name}</dt>
+    <section aria-label={`${name} in figures`}>
+      <dl className="grid grid-cols-1 gap-3 min-[22rem]:grid-cols-2 sm:gap-5 lg:grid-cols-4">
+        <Figure
+          name="Spending"
+          value={data.spending}
+          title={`Spending, ${name}`}
+          query={{ month, spend: "true" }}
+        >
+          <Since now={data.spending} before={data.previous?.spending} data={data} />
+        </Figure>
+        <Figure
+          name="Income"
+          value={data.income}
+          title={`Income, ${name}`}
+          query={{ month, kind: "income" }}
+        >
+          <Since now={data.income} before={data.previous?.income} data={data} />
+        </Figure>
+        <Figure
+          name="Net"
+          value={data.net}
+          title={`Income and spending, ${name}`}
+          query={{ month, kind: "income,spending,fee,refund,emi_principal" }}
+        >
+          {toPaise(data.people) === 0n ? (
+            "Income less spending"
+          ) : (
+            <>
+              After{" "}
+              <Drill
+                value={data.people}
+                title={`Payments to people, ${name}`}
+                query={{ month, spend: "true", category: "Payments to people" }}
+              />{" "}
+              to people
+            </>
+          )}
+        </Figure>
+        {next ? (
+          <Figure
+            name="Next card due"
+            value={next.remaining}
+            title={`${next.account}, since ${dayName(next.since)}`}
+            query={{ account: next.account, since: next.since }}
+          >
+            {next.due_date ? `${dayName(next.due_date)}, ` : ""}
+            {next.account}
+          </Figure>
+        ) : (
+          <Figure name="Next card due">
+            {data.dues.length > 0 ? "Every card is paid" : "No card totals added yet"}
+          </Figure>
+        )}
+      </dl>
+      {toPaise(data.other_credits) > 0n && (
+        <p className="mt-3 text-sm text-soft">
+          Another{" "}
+          <Drill
+            value={data.other_credits}
+            title="Money in that is not labelled as income"
+            query={{ month, kind: "other_credit" }}
+          />{" "}
+          came in but is not labelled as income, so it is left out.
+        </p>
+      )}
+      {Object.entries(data.foreign).map(([code, value]) => (
+        <p key={code} className="mt-3 text-sm text-soft">
+          <Amount value={value} currency={code} /> spent with no rupee amount printed. It is not in
+          these totals.
+        </p>
+      ))}
+    </section>
+  );
+}
+
+function Figure({
+  name,
+  value,
+  title = name,
+  query = {},
+  children,
+}: {
+  name: string;
+  value?: string;
+  title?: string;
+  query?: Query;
+  children: ReactNode;
+}) {
+  return (
+    <div className="rounded-xl border border-line bg-card p-4 sm:px-5">
+      <dt className="text-sm font-medium text-soft">{name}</dt>
       <dd>
-        <Drill value={value} title={`${name}, ${monthName(month)}`} query={query} />
+        <p className="mt-1 text-xl font-semibold tracking-tight sm:text-2xl">
+          {value === undefined ? (
+            "None"
+          ) : (
+            <Drill value={value} title={title} query={query} className="no-underline" />
+          )}
+        </p>
+        <p className="mt-1 text-sm text-soft">{children}</p>
       </dd>
     </div>
+  );
+}
+
+function Since({ now, before, data }: { now: string; before?: string; data: Overview }) {
+  if (before === undefined || !data.previous) return "No complete month before it";
+  const difference = toPaise(now) - toPaise(before);
+  const month = monthName(data.previous.month, false);
+  if (difference === 0n) return `Same as ${month}`;
+  const up = difference > 0n;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1">
+      {up ? (
+        <ArrowUp size={14} aria-hidden="true" />
+      ) : (
+        <ArrowDown size={14} aria-hidden="true" />
+      )}
+      <Amount value={fromPaise(up ? difference : -difference)} /> {up ? "more" : "less"} than {month}
+    </span>
+  );
+}
+
+/** Money that leaves quietly: subscriptions, card fees, and the small print. */
+function CallOuts({ data }: { data: Charges }) {
+  const { month } = useApp();
+  const since = `${monthName(data.first_month)} to ${monthName(month)}`;
+  const unlabelled = data.unlabelled.items.length;
+  return (
+    <section aria-labelledby="quiet-h">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4">
+        <h2 id="quiet-h">Subscriptions, fees and hidden charges</h2>
+        <p className="text-sm text-soft">{since}</p>
+      </div>
+      <div className="grid gap-3 sm:gap-5 lg:grid-cols-3">
+        <CallOut
+          icon={Repeat}
+          name="Subscriptions"
+          group={data.subscriptions}
+          empty="No subscriptions found."
+          more="recurring"
+        >
+          {unlabelled > 0 && (
+            <p className="mt-3 border-t border-line pt-3 text-sm">
+              Also charged every month:{" "}
+              {data.unlabelled.items.map((u, i) => (
+                <span key={u.name}>
+                  {i > 0 && ", "}
+                  {u.name} <Drill value={u.month} title={u.name} query={{ ids: u.ids.join() }} />
+                </span>
+              ))}
+              . If {unlabelled === 1 ? "it is a subscription" : "these are subscriptions"}, open{" "}
+              {unlabelled === 1 ? "it" : "them"} and set the category.
+            </p>
+          )}
+        </CallOut>
+        <CallOut
+          icon={CreditCard}
+          name="Card and bank fees"
+          group={data.fees}
+          empty="No late fees, annual fees or interest."
+          more="fees"
+        />
+        <CallOut
+          icon={SearchAlert}
+          name="Hidden charges"
+          group={data.hidden}
+          empty="None printed on your statements."
+          more="fees"
+        >
+          <p className="mt-3 text-sm text-soft">
+            Small charges added to what you bought. Costs mixed into a price or an exchange rate are
+            not printed, so they cannot be found.
+          </p>
+        </CallOut>
+      </div>
+    </section>
+  );
+}
+
+const LISTED = 4;
+
+function CallOut({
+  icon: Icon,
+  name,
+  group,
+  empty,
+  more,
+  children,
+}: {
+  icon: LucideIcon;
+  name: string;
+  group: ChargeGroup;
+  empty: string;
+  more: string;
+  children?: ReactNode;
+}) {
+  const { month } = useApp();
+  const rest = group.items.length - LISTED;
+  return (
+    <section className="panel" aria-label={name}>
+      <h3 className="flex items-center gap-2 text-sm font-medium">
+        <Icon size={18} aria-hidden="true" className="shrink-0 text-accent" />
+        {name}
+      </h3>
+      {group.items.length === 0 ? (
+        <p className="mt-3 text-sm text-soft">{empty}</p>
+      ) : (
+        <>
+          <p className="mt-2 text-xl font-semibold tracking-tight sm:text-2xl">
+            <ChargeDrill value={group.year} title={name} ids={group.ids} />
+          </p>
+          <p className="mt-0.5 text-sm text-soft">
+            {toPaise(group.month) === 0n ? "None" : <Amount value={group.month} />} of it in{" "}
+            {monthName(month, false)}
+          </p>
+          <ul className="mt-3 border-t border-line pt-1.5">
+            {group.items.slice(0, LISTED).map((c) => (
+              <ChargeRow key={c.name} charge={c} />
+            ))}
+          </ul>
+          {rest > 0 && (
+            <a href={`#/${more}`} className="link mt-2 inline-block text-sm font-medium">
+              See {rest} more
+            </a>
+          )}
+        </>
+      )}
+      {children}
+    </section>
+  );
+}
+
+function ChargeRow({ charge: c }: { charge: Charge }) {
+  const up = c.was !== null && toPaise(c.month) > toPaise(c.was);
+  return (
+    <li className="py-1.5 text-sm">
+      <div className="flex items-baseline justify-between gap-4">
+        <span className="min-w-0 break-words">{c.name}</span>
+        <ChargeDrill value={c.year} title={c.name} ids={c.ids} />
+      </div>
+      {c.was !== null && (
+        <p className="flex gap-1 text-soft [&>svg]:mt-0.5 [&>svg]:shrink-0">
+          <Direction up={up} />
+          <span>
+            Now <Amount value={c.month} /> a month, {up ? "up" : "down"} from{" "}
+            <Amount value={c.was} /> in {monthName(c.was_until)}
+          </span>
+        </p>
+      )}
+    </li>
+  );
+}
+
+const ChargeDrill = ({ value, title, ids }: { value: string; title: string; ids: number[] }) => (
+  <Drill value={value} title={title} query={{ ids: ids.join(), spend: "true" }} />
+);
+
+const SPAN = 12;
+
+/** Spending for up to twelve months. Each bar also picks its month. */
+function Trend({ items }: { items: Item[] }) {
+  const { meta, month, setMonth, hidden } = useApp();
+  if (items.length < 2) return null;
+  const at = items.findIndex((i) => i.name === month);
+  const end = at < items.length - SPAN ? Math.max(at + 1, SPAN) : items.length;
+  const shown = items.slice(Math.max(0, end - SPAN), end);
+  const amounts = shown.map((i) => toPaise(i.amount));
+  const top = amounts.reduce((max, a) => (a > max ? a : max), 1n);
+  const partial = shown.some((i) => !meta.complete_months.includes(i.name));
+  return (
+    <section className="panel" aria-labelledby="trend-h">
+      <h2 id="trend-h">Spending by month</h2>
+      <p className="mt-1 text-sm text-soft">
+        Choose a bar to see that month.{partial && " Dashed bars are partial months."}
+      </p>
+      <ul className="mt-9 flex gap-1 sm:gap-2.5">
+        {shown.map((i, n) => {
+          const complete = meta.complete_months.includes(i.name);
+          const height = Math.max(0, Number((amounts[n]! * 1000n) / top) / 10);
+          const chosen = i.name === month;
+          return (
+            <li key={i.name} className="min-w-0 flex-1">
+              <button
+                type="button"
+                aria-pressed={chosen}
+                aria-label={`${monthName(i.name)}${complete ? "" : ", partial"}, ${
+                  hidden ? "amount hidden" : format(i.amount)
+                }`}
+                onClick={() => setMonth(i.name)}
+                className="group block w-full"
+              >
+                <span className="flex h-40 items-end border-b border-strong">
+                  <span
+                    className={`relative mx-auto block w-full max-w-11 rounded-t-[4px] ${
+                      complete ? "" : "border-2 border-b-0 border-dashed border-strong"
+                    } ${chosen ? "bg-accent" : complete ? "bg-muted group-hover:bg-strong" : ""}`}
+                    style={{ height: `${height}%` }}
+                  >
+                    <span
+                      className={`num pointer-events-none absolute bottom-full left-1/2 mb-1.5 -translate-x-1/2 rounded bg-card px-1 text-xs font-semibold whitespace-nowrap group-hover:visible group-hover:z-10 group-focus-visible:visible group-focus-visible:z-10 ${
+                        chosen ? "" : "invisible"
+                      } ${n === 0 ? "left-0 translate-x-0" : ""} ${
+                        n === shown.length - 1 ? "right-0 left-auto translate-x-0" : ""
+                      }`}
+                    >
+                      {hidden ? "₹••••" : format(i.amount)}
+                    </span>
+                  </span>
+                </span>
+                <span
+                  className={`mt-1.5 block text-center text-xs ${chosen ? "font-semibold" : "text-soft"}`}
+                >
+                  {monthName(i.name, false)}
+                  {(n === 0 || i.name.endsWith("-01")) && (
+                    <span className="block font-normal text-soft">{i.name.slice(0, 4)}</span>
+                  )}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function Most({ data }: { data: Record<Group, Item[]> }) {
+  const { month } = useApp();
+  const [group, setGroup] = useState<"category" | "merchant">("category");
+  const more = data[group].length - TOP;
+  return (
+    <section className="panel" aria-labelledby="most-h">
+      <h2 id="most-h">Where you spent the most</h2>
+      <p className="mt-1 mb-3 text-sm text-soft">{monthName(month)}</p>
+      <Choice
+        label="Show the most by"
+        value={group}
+        options={[
+          ["category", "Category"],
+          ["merchant", "Merchant"],
+        ]}
+        onChange={setGroup}
+      />
+      <SpendBars items={data[group]} group={group} limit={TOP} />
+      {more > 0 && (
+        <a href="#/spending" className="link mt-3 inline-block text-sm font-medium">
+          See {more} more in Spending
+        </a>
+      )}
+    </section>
   );
 }
 
@@ -411,16 +704,19 @@ function Choice<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <fieldset className="mb-6 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+    <fieldset className="mb-4 inline-flex max-w-full flex-wrap gap-1 rounded-lg bg-sunk p-1 text-sm">
       <legend className="sr-only">{label}</legend>
       {options.map(([key, text]) => (
-        <label key={key} className="flex min-h-8 items-center gap-2">
+        <label
+          key={key}
+          className="flex min-h-8 cursor-pointer items-center rounded-md border border-transparent px-3 text-soft hover:text-ink has-checked:border-line has-checked:bg-card has-checked:font-semibold has-checked:text-ink has-focus-visible:outline-2 has-focus-visible:outline-accent"
+        >
           <input
             type="radio"
             name={label}
             checked={value === key}
             onChange={() => onChange(key)}
-            className="size-4 accent-(--accent)"
+            className="sr-only"
           />
           {text}
         </label>
@@ -448,7 +744,7 @@ function SpendBars({ items, group, limit }: { items: Item[]; group: Group; limit
         return (
           <li
             key={i.name}
-            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 border-t border-line py-3"
+            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 py-2.5"
           >
             <span className="font-medium break-words">
               {group === "account" ? <AccountName name={name} /> : name}
@@ -466,7 +762,7 @@ function SpendBars({ items, group, limit }: { items: Item[]; group: Group; limit
                 query={{ month, spend: "true", [group]: i.name }}
               />
             </span>
-            <span aria-hidden="true" className="col-span-2 h-3">
+            <span aria-hidden="true" className="col-span-2 h-2 rounded-r-[3px] bg-sunk">
               <span
                 className="block h-full rounded-r-[3px] bg-accent"
                 style={{ width: `${width}%` }}
@@ -485,9 +781,9 @@ export function SpendingPage() {
   const { data, error } = useApi<Record<Group, Item[]>>(`spending?month=${month}`);
   return (
     <section className="panel">
-      <h1 className="mb-4">
+      <h2 className="mb-4">
         {group === "month" ? "Spending by month" : `Spending in ${monthName(month)}`}
-      </h1>
+      </h2>
       <Choice<Group>
         label="Show by"
         value={group}
@@ -525,8 +821,7 @@ export function RecurringPage() {
   ];
   return (
     <section className="panel">
-      <h1>Recurring payments</h1>
-      <p className="mt-1 text-sm text-soft">
+      <p className="text-sm text-soft">
         Charged once a month for at least three months, at a steady price.
       </p>
       {data.length === 0 && <p className="py-8">Nothing recurring found yet.</p>}
@@ -573,12 +868,14 @@ export function RecurringPage() {
   );
 }
 
+type FeeGroup = Item & { ids: number[]; hidden: boolean };
+
 export function FeesPage() {
-  const { data, error } = useApi<{ total: string; groups: (Item & { ids: number[] })[] }>("fees");
+  const { data, error } = useApi<{ total: string; groups: FeeGroup[] }>("fees");
   if (!data) return <Loading error={error} />;
   return (
     <section className="panel">
-      <h1>
+      <h2>
         {data.groups.length === 0 ? (
           "No fees found"
         ) : (
@@ -586,16 +883,28 @@ export function FeesPage() {
             <Amount value={data.total} /> in fees and interest
           </>
         )}
-      </h1>
+      </h2>
       <p className="mt-1 mb-4 text-sm text-soft">Across every statement you have imported.</p>
-      <ul>
-        {data.groups.map((g) => (
-          <li key={g.name} className="flex justify-between gap-4 border-t border-line py-3">
-            <span className="font-medium">{g.name}</span>
-            <Drill value={g.amount} title={g.name} query={{ ids: g.ids.join() }} />
-          </li>
+      {(
+        [
+          ["Card and bank fees", data.groups.filter((g) => !g.hidden)],
+          ["Hidden charges", data.groups.filter((g) => g.hidden)],
+        ] as [string, FeeGroup[]][]
+      )
+        .filter(([, groups]) => groups.length > 0)
+        .map(([title, groups]) => (
+          <div key={title} className="mt-6">
+            <h3 className="mb-2 font-semibold">{title}</h3>
+            <ul>
+              {groups.map((g) => (
+                <li key={g.name} className="flex justify-between gap-4 border-t border-line py-3">
+                  <span>{g.name}</span>
+                  <ChargeDrill value={g.amount} title={g.name} ids={g.ids} />
+                </li>
+              ))}
+            </ul>
+          </div>
         ))}
-      </ul>
     </section>
   );
 }
@@ -624,13 +933,12 @@ export function ChecksPage() {
   if (found.length === 0 && data.not_verified.length === 0)
     return (
       <section className="panel">
-        <h1>Nothing to check</h1>
+        <h2>Nothing to check</h2>
         <p className="mt-2 text-soft">Every statement adds up and no charge looks odd.</p>
       </section>
     );
   return (
     <div className="space-y-5">
-      <h1>Worth a second look</h1>
       {data.not_verified.length > 0 && (
         <section className="panel">
           <h2>Statements that are not verified</h2>

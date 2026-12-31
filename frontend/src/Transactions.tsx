@@ -20,28 +20,30 @@ export function TransactionList({ rows, onChange }: { rows: Txn[]; onChange: () 
   if (rows.length === 0) return <p className="py-8 text-soft">No transactions match.</p>;
   return (
     <>
-      <ul>
+      <ul className="@container">
         {rows.slice(0, shown).map((t) => (
-          <li key={t.id} className="border-t border-line py-3">
+          <li key={t.id} className="border-t border-line py-2.5">
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="font-medium break-words">{t.description}</p>
-                <p className="mt-0.5 text-sm text-soft">
+              <div className="min-w-0 flex-1 @3xl:grid @3xl:grid-cols-[6.5rem_minmax(0,1fr)_minmax(0,16rem)] @3xl:gap-x-4">
+                <p className="font-medium break-words @3xl:col-start-2 @3xl:row-start-1">
+                  {t.description}
+                </p>
+                <p className="mt-0.5 text-sm text-soft @3xl:col-start-1 @3xl:row-start-1">
                   {dayName(t.date)}
                 </p>
-                <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-sm">
+                <p className="mt-0.5 flex @3xl:col-start-3 @3xl:row-start-1 flex-wrap items-center gap-x-1.5 text-sm">
                   {t.amount.startsWith("-") && t.kind !== "transfer" && "Paid with "}
                   <AccountName name={t.account} />
                 </p>
-                <p className="mt-0.5 text-sm text-soft">
+                <p className="mt-0.5 text-sm text-soft @3xl:col-start-2">
                   {t.splits.length > 0
                     ? `Split: ${t.splits.map((s) => s.category).join(", ")}`
                     : t.category}
                   {KINDS[t.kind] && ` (${KINDS[t.kind]})`}
                 </p>
-                {t.note && <p className="mt-1 text-sm break-words">Note: {t.note}</p>}
+                {t.note && <p className="mt-1 text-sm break-words @3xl:col-start-2">Note: {t.note}</p>}
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 items-center justify-end gap-2 @3xl:min-w-40">
                 <Amount value={t.amount} currency={t.currency} />
                 <button
                   type="button"

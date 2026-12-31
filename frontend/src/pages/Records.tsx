@@ -18,7 +18,7 @@ export function TransactionsPage() {
   return (
     <section className="panel">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1>Transactions</h1>
+        <h2>Find a payment</h2>
         <a className="btn" href="/api/export.csv" download>
           <Download size={16} aria-hidden="true" />
           Export CSV
@@ -104,7 +104,7 @@ export function AccountsPage() {
   if (!data) return <Loading error={error} />;
   return (
     <section className="panel">
-      <h1>Accounts</h1>
+      <h2>Coverage by month</h2>
       <ul className="mt-3 mb-5 flex flex-wrap gap-x-6 gap-y-2 text-sm">
         {Object.values(STATES).map(({ icon: Icon, text, tone }) => (
           <li key={text} className="flex items-center gap-1.5">
@@ -188,7 +188,6 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-5">
-      <h1>Settings</h1>
       <section className="panel">
         <h2>Your category rules</h2>
         <p className="mt-1 text-sm text-soft">

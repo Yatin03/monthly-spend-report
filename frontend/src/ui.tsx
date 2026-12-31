@@ -20,6 +20,7 @@ export interface Compare {
 export interface AppState {
   meta: Meta;
   month: string;
+  setMonth: (month: string) => void;
   compare: Compare;
   setCompare: (value: Compare) => void;
   hidden: boolean;

@@ -107,12 +107,34 @@ export function ImportPage() {
     }
   }
 
+  /** Several months of one account are the usual case, so its details are typed once. */
+  function copyAccount({ account, label, kind, last4 }: Details) {
+    setItems((all) =>
+      all.map((i) =>
+        i.result?.status === "ready"
+          ? i
+          : { ...i, details: { ...i.details, account, label, kind, last4 } },
+      ),
+    );
+  }
+
+  async function checkAll() {
+    const incomplete = waiting.filter((i) => !hasAccount(i.details));
+    setMessage(
+      incomplete.length > 0
+        ? `Add the account name and last 4 digits for: ${incomplete.map((i) => i.file.name).join(", ")}.`
+        : "",
+    );
+    for (const item of waiting) if (hasAccount(item.details)) await check(item);
+  }
+
   function remove(item: Item) {
     if (item.result?.status === "ready")
       post("import/cancel", { tokens: [item.result.token] }).catch(() => {});
     setItems((all) => all.filter((i) => i.id !== item.id));
   }
 
+  const waiting = items.filter((i) => !i.result && !i.busy);
   const ready = items.filter((i) => i.result?.status === "ready" && !i.result.already_imported);
 
   async function save() {
@@ -133,9 +155,9 @@ export function ImportPage() {
   return (
     <div className="space-y-5">
       <section className="panel">
-        <h1>Import statements</h1>
-        <p className="mt-1 text-soft">
-          Choose CSV or Excel files. You review each one before anything is saved.
+        <p className="text-soft">
+          Add as many CSV or Excel statements as you like, from different banks and cards. You
+          review each one before anything is saved.
         </p>
         <div
           onDragOver={(e) => e.preventDefault()}
@@ -149,7 +171,9 @@ export function ImportPage() {
             <Upload size={16} aria-hidden="true" />
             Choose files
           </button>
-          <p className="text-sm text-soft">or drop them here</p>
+          <p className="text-sm text-soft">
+            Select several at once with ⌘ or Shift, or drop them here together.
+          </p>
           <input
             ref={input}
             type="file"
@@ -164,9 +188,6 @@ export function ImportPage() {
             }}
           />
         </div>
-        <p role="status" className="mt-3 text-sm font-medium empty:hidden">
-          {message}
-        </p>
       </section>
 
       {items.map((item) => (
@@ -184,6 +205,7 @@ export function ImportPage() {
             item={item}
             onChange={(details) => update(item.id, { details })}
             onCheck={() => check(item)}
+            onCopy={items.length > 1 ? () => copyAccount(item.details) : undefined}
           />
           {item.error && (
             <p role="alert" className="mt-4 font-medium text-warn">
@@ -207,19 +229,40 @@ export function ImportPage() {
         </section>
       ))}
 
-      {ready.length > 0 && (
+      <p role="status" className="panel text-sm font-medium empty:hidden">
+        {message}
+      </p>
+
+      {(ready.length > 0 || waiting.length > 1) && (
         <div className="sticky bottom-0 -mx-1 flex flex-wrap items-center justify-between gap-3 rounded-t-xl border border-line bg-card p-4">
           <p className="text-sm">
-            {ready.length} {ready.length === 1 ? "statement" : "statements"} reviewed
+            {items.length} {items.length === 1 ? "file" : "files"}, {ready.length} ready to save
           </p>
-          <button type="button" className="btn btn-main" onClick={save} disabled={saving}>
-            {saving ? "Saving…" : `Save ${ready.length === 1 ? "statement" : "all"}`}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {waiting.length > 1 && (
+              <button
+                type="button"
+                className={`btn ${ready.length === 0 ? "btn-main" : ""}`}
+                onClick={checkAll}
+              >
+                Check all {waiting.length} files
+              </button>
+            )}
+            {ready.length > 0 && (
+              <button type="button" className="btn btn-main" onClick={save} disabled={saving}>
+                {saving
+                  ? "Saving…"
+                  : `Save ${ready.length === 1 ? "statement" : `all ${ready.length}`}`}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
   );
 }
+
+const hasAccount = (d: Details) => d.label.trim() !== "" && /^[0-9]{4}$/.test(d.last4);
 
 const pick = (a: { label: string; kind: "bank" | "card"; last4: string }) => ({
   label: a.label,
@@ -231,10 +274,12 @@ function DetailsForm({
   item,
   onChange,
   onCheck,
+  onCopy,
 }: {
   item: Item;
   onChange: (d: Details) => void;
   onCheck: () => void;
+  onCopy?: () => void;
 }) {
   const { meta } = useApp();
   const d = item.details;
@@ -311,9 +356,16 @@ function DetailsForm({
           ? "Dates and dues are optional. With both dues, BillDiff can check that the statement adds up."
           : "Dates are optional. Leave them empty to use the first and last row."}
       </p>
-      <button type="submit" className="btn mt-4" disabled={item.busy}>
-        {item.busy ? "Reading file…" : item.result ? "Check again" : "Check file"}
-      </button>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button type="submit" className="btn" disabled={item.busy}>
+          {item.busy ? "Reading file…" : item.result ? "Check again" : "Check file"}
+        </button>
+        {onCopy && (
+          <button type="button" className="btn" onClick={onCopy} disabled={!hasAccount(d)}>
+            Use this account for every file
+          </button>
+        )}
+      </div>
     </form>
   );
 }

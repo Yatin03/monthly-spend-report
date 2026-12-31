@@ -1,4 +1,21 @@
-import { Eye, EyeOff, Moon, Sun } from "lucide-react";
+import {
+  ArrowUpDown,
+  ChartColumn,
+  CreditCard,
+  Eye,
+  EyeOff,
+  LayoutDashboard,
+  List,
+  ListChecks,
+  LockKeyhole,
+  Moon,
+  Percent,
+  Repeat,
+  Settings,
+  Sun,
+  Upload,
+  type LucideIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { queryString, useApi, type Found, type Meta, type Query } from "./api";
 import { monthName } from "./money";
@@ -24,18 +41,30 @@ import {
   type Compare,
 } from "./ui";
 
-const PAGES: [string, string, () => ReactNode][] = [
-  ["", "Overview", OverviewPage],
-  ["changes", "What changed", ChangesPage],
-  ["spending", "Spending", SpendingPage],
-  ["recurring", "Recurring", RecurringPage],
-  ["fees", "Fees", FeesPage],
-  ["checks", "Check these", ChecksPage],
-  ["transactions", "Transactions", TransactionsPage],
-  ["accounts", "Accounts", AccountsPage],
-  ["import", "Import", ImportPage],
-  ["settings", "Settings", SettingsPage],
+type PageEntry = [path: string, name: string, page: () => ReactNode, icon: LucideIcon];
+const GROUPS: [string, PageEntry[]][] = [
+  ["", [["", "Overview", OverviewPage, LayoutDashboard]]],
+  [
+    "Analysis",
+    [
+      ["changes", "What changed", ChangesPage, ArrowUpDown],
+      ["spending", "Spending", SpendingPage, ChartColumn],
+      ["recurring", "Recurring", RecurringPage, Repeat],
+      ["fees", "Fees", FeesPage, Percent],
+      ["checks", "Check these", ChecksPage, ListChecks],
+    ],
+  ],
+  [
+    "Records",
+    [
+      ["transactions", "Transactions", TransactionsPage, List],
+      ["accounts", "Accounts", AccountsPage, CreditCard],
+      ["import", "Import", ImportPage, Upload],
+      ["settings", "Settings", SettingsPage, Settings],
+    ],
+  ],
 ];
+const PAGES = GROUPS.flatMap(([, pages]) => pages);
 const LAST_MONTH: Compare = { account: "", current: "", previous: "" };
 const BY_MONTH = new Set(["", "changes", "spending"]);
 
@@ -83,9 +112,13 @@ function Shell({ meta, reload }: { meta: Meta; reload: () => void }) {
     setVersion((v) => v + 1);
   }, [reload]);
   const open = useCallback((title: string, query: Query) => setDrill({ title, query }), []);
+  const setMonth = useCallback((value: string) => {
+    setChosen(value);
+    setCompare((c) => (c.account ? c : LAST_MONTH));
+  }, []);
   const state = useMemo<AppState>(
-    () => ({ meta, month, compare, setCompare, hidden, open, refresh }),
-    [meta, month, compare, hidden, open, refresh],
+    () => ({ meta, month, setMonth, compare, setCompare, hidden, open, refresh }),
+    [meta, month, setMonth, compare, hidden, open, refresh],
   );
   const page = PAGES.find(([path]) => path === route) ?? PAGES[0]!;
   const [path, name, Page] = page;
@@ -112,76 +145,106 @@ function Shell({ meta, reload }: { meta: Meta; reload: () => void }) {
       >
         Skip to content
       </a>
-      {meta.demo && (
-        <p className="border-b border-line bg-card px-4 py-2 text-center text-sm text-soft">
-          Demo: every name and number here is fictional. Changes are lost when you stop it.
-        </p>
-      )}
-      <div className="mx-auto max-w-6xl px-4 pb-16 sm:px-6 lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-8">
-        <header className="pt-5 lg:sticky lg:top-0 lg:h-dvh lg:pt-8">
-          <a href="#/" className="text-xl font-bold tracking-tight">
-            BillDiff
+      <div className="min-h-dvh lg:grid lg:grid-cols-[14.5rem_minmax(0,1fr)]">
+        <div className="border-b border-line bg-card lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:overflow-y-auto lg:border-r lg:border-b-0">
+          <a href="#/" className="flex items-center gap-2.5 px-4 pt-4 lg:px-5 lg:pt-6">
+            <img src="/icon.svg" alt="" className="size-8" />
+            <span className="text-lg font-bold tracking-tight">BillDiff</span>
           </a>
-          <nav aria-label="Pages" className="-mx-4 mt-3 overflow-x-auto px-4 lg:mx-0 lg:mt-6 lg:px-0">
-            <ul className="flex gap-1 pb-1 lg:flex-col">
-              {PAGES.map(([to, label]) => (
-                <li key={to}>
-                  <a
-                    href={`#/${to}`}
-                    aria-current={to === path ? "page" : undefined}
-                    className="block rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap text-soft hover:bg-card hover:text-ink aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:text-ink"
-                  >
-                    {label}
-                  </a>
-                </li>
-              ))}
-            </ul>
+          <nav
+            aria-label="Pages"
+            className="flex gap-1 overflow-x-auto px-3 py-3 lg:mt-3 lg:flex-col lg:gap-5"
+          >
+            {GROUPS.map(([group, pages]) => (
+              <div key={group} className="shrink-0">
+                {group && (
+                  <p className="mb-1.5 hidden px-3 text-xs font-medium text-soft lg:block">
+                    {group}
+                  </p>
+                )}
+                <ul className="flex gap-1 lg:flex-col lg:gap-0.5">
+                  {pages.map(([to, label, , Icon]) => (
+                    <li key={to}>
+                      <a
+                        href={`#/${to}`}
+                        aria-current={to === path ? "page" : undefined}
+                        className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap text-soft hover:bg-sunk hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:font-semibold aria-[current=page]:text-accent"
+                      >
+                        <Icon size={18} aria-hidden="true" className="shrink-0" />
+                        {label}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </nav>
-        </header>
-        <main id="main" tabIndex={-1} className="min-w-0 pt-4 outline-none lg:pt-8">
-          <div className="mb-4 flex min-h-10 flex-wrap items-center gap-2">
-            {BY_MONTH.has(path) && !empty && !(path === "changes" && compare.account) && (
-              <label className="flex items-center gap-2">
-                <span className="text-sm text-soft">Month</span>
-                <select
-                  className="field w-auto"
-                  value={month}
-                  onChange={(e) => {
-                    setChosen(e.target.value);
-                    setCompare({ ...compare, previous: compare.account && compare.previous });
+          <p className="mt-auto hidden items-start gap-2 px-6 py-5 text-xs text-soft lg:flex">
+            <LockKeyhole size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+            {meta.demo ? "Kept in memory only" : "Encrypted, and only on this Mac"}
+          </p>
+        </div>
+        <div className="min-w-0">
+          {meta.demo && (
+            <p className="bg-tint px-4 py-1.5 text-center text-sm">
+              Sample data: every name and number here is fictional. Changes are not kept.
+            </p>
+          )}
+          <header className="border-b border-line bg-card">
+            <div className="mx-auto flex max-w-[86rem] flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3 sm:px-6 lg:min-h-17">
+              <h1>{name}</h1>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                {BY_MONTH.has(path) && !empty && !(path === "changes" && compare.account) && (
+                  <label>
+                    <span className="sr-only">Month</span>
+                    <select
+                      className="field w-auto font-medium"
+                      value={month}
+                      onChange={(e) => setMonth(e.target.value)}
+                    >
+                      {[...meta.months].reverse().map((m) => (
+                        <option key={m} value={m}>
+                          {monthName(m)}
+                          {meta.complete_months.includes(m) ? "" : " (partial)"}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <button
+                  type="button"
+                  className="btn px-2.5 sm:px-3.5"
+                  aria-pressed={hidden}
+                  onClick={() => {
+                    localStorage.setItem("hidden", hidden ? "0" : "1");
+                    setHidden(!hidden);
                   }}
                 >
-                  {[...meta.months].reverse().map((m) => (
-                    <option key={m} value={m}>
-                      {monthName(m)}
-                      {meta.complete_months.includes(m) ? "" : " (partial)"}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <div className="ml-auto flex gap-2">
-              <button
-                type="button"
-                className="btn"
-                aria-pressed={hidden}
-                onClick={() => {
-                  localStorage.setItem("hidden", hidden ? "0" : "1");
-                  setHidden(!hidden);
-                }}
-              >
-                {hidden ? (
-                  <Eye size={16} aria-hidden="true" />
-                ) : (
-                  <EyeOff size={16} aria-hidden="true" />
+                  {hidden ? (
+                    <Eye size={16} aria-hidden="true" />
+                  ) : (
+                    <EyeOff size={16} aria-hidden="true" />
+                  )}
+                  <span className="sr-only sm:not-sr-only">Hide amounts</span>
+                </button>
+                <ThemeButton />
+                {path !== "import" && !empty && (
+                  <a href="#/import" className="btn btn-main hidden sm:inline-flex">
+                    <Upload size={16} aria-hidden="true" />
+                    Import statements
+                  </a>
                 )}
-                Hide amounts
-              </button>
-              <ThemeButton />
+              </div>
             </div>
-          </div>
-          {empty && !["import", "settings"].includes(path) ? <FirstRun /> : <Page key={key} />}
-        </main>
+          </header>
+          <main
+            id="main"
+            tabIndex={-1}
+            className="mx-auto max-w-[86rem] px-4 pt-5 pb-16 outline-none sm:px-6"
+          >
+            {empty && !["import", "settings"].includes(path) ? <FirstRun /> : <Page key={key} />}
+          </main>
+        </div>
       </div>
       {drill && <DrillDialog {...drill} onClose={() => setDrill(null)} />}
     </AppContext>
@@ -191,7 +254,7 @@ function Shell({ meta, reload }: { meta: Meta; reload: () => void }) {
 function FirstRun() {
   return (
     <section className="panel py-12 sm:px-10">
-      <h1 className="text-3xl">See what changed, and why</h1>
+      <h2 className="text-2xl">See what changed, and why</h2>
       <p className="mt-3 max-w-xl text-soft">
         Import statements from your bank accounts and cards. With two complete months, BillDiff
         shows what made your spending go up or down.
@@ -201,7 +264,8 @@ function FirstRun() {
       </a>
       <p className="mt-6 max-w-xl text-sm text-soft">
         Everything stays on this computer, in an encrypted database. Your files are read once and
-        not kept. To look around first, run <code className="whitespace-nowrap">billdiff --demo</code>.
+        not kept. To look around first, choose Sample, then Open Sample Data in the Mac app's menu bar,
+        or run <code className="whitespace-nowrap">billdiff --demo</code> in a terminal.
       </p>
     </section>
   );

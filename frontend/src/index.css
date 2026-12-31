@@ -3,12 +3,14 @@
 
 :root {
   color-scheme: light;
-  --page: #eef2f3;
+  --page: #f3f6f7;
   --card: #ffffff;
-  --sunk: #f5f8f8;
+  --sunk: #eff4f5;
+  --tint: #e2eef1;
+  --muted: #8199a2;
   --ink: #14262c;
   --soft: #4c626a;
-  --line: #d5dfe1;
+  --line: #dde5e7;
   --strong-line: #82959c;
   --accent: #17586b;
   --on-accent: #ffffff;
@@ -24,6 +26,8 @@
     --page: #0f1619;
     --card: #182024;
     --sunk: #1f292e;
+    --tint: #1d3038;
+    --muted: #5f7781;
     --ink: #e6eef0;
     --soft: #a3b5bb;
     --line: #2d3a40;
@@ -42,6 +46,8 @@
   --page: #0f1619;
   --card: #182024;
   --sunk: #1f292e;
+  --tint: #1d3038;
+  --muted: #5f7781;
   --ink: #e6eef0;
   --soft: #a3b5bb;
   --line: #2d3a40;
@@ -63,6 +69,8 @@
   --color-ink: var(--ink);
   --color-soft: var(--soft);
   --color-line: var(--line);
+  --color-tint: var(--tint);
+  --color-muted: var(--muted);
   --color-strong: var(--strong-line);
   --color-accent: var(--accent);
   --color-on-accent: var(--on-accent);
@@ -91,10 +99,10 @@
     border-radius: 4px;
   }
   h1 {
-    @apply text-2xl font-semibold tracking-tight text-balance;
+    @apply text-xl font-semibold tracking-tight;
   }
   h2 {
-    @apply text-lg font-semibold;
+    @apply font-semibold;
   }
   dialog::backdrop {
     background: rgb(8 16 19 / 0.55);
@@ -103,7 +111,7 @@
 
 @layer components {
   .panel {
-    @apply rounded-xl bg-card p-5 sm:p-6;
+    @apply rounded-xl border border-line bg-card p-5;
   }
   .btn {
     @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-strong bg-card px-3.5 text-sm font-medium hover:bg-sunk;
@@ -113,6 +121,18 @@
   }
   .field {
     @apply min-h-10 w-full min-w-0 rounded-lg border border-strong bg-card px-3 text-sm;
+  }
+  /* Mac windows draw plain selects small, so the arrow is ours: two strokes in the text colour. */
+  select.field {
+    @apply appearance-none pr-9;
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--soft) 50%),
+      linear-gradient(135deg, var(--soft) 50%, transparent 50%);
+    background-position:
+      right 17px center,
+      right 12px center;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
   }
   .label {
     @apply mb-1 block text-sm text-soft;
