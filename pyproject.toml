@@ -1,5 +1,5 @@
 [project]
-name = "kharchagatha"
+name = "monthly-spend-report"
 version = "0.1.0"
 description = "Local-first dashboard for bank and credit card statements"
 readme = "README.md"
@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
-kharchagatha = "kharchagatha.cli:app"
+spendreport = "monthly_spend_report.cli:app"
 
 [dependency-groups]
 app = [
@@ -50,7 +50,7 @@ ignore = ["S101"]
 
 [tool.mypy]
 strict = true
-files = ["src/kharchagatha"]
+files = ["src/monthly_spend_report"]
 
 [[tool.mypy.overrides]]
 module = ["sqlcipher3.*", "webview.*"]

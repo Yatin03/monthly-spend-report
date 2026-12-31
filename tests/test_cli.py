@@ -9,11 +9,11 @@ import pytest
 from keyring.errors import KeyringLocked
 from typer.testing import CliRunner
 
-from kharchagatha import cli, ledger
-from kharchagatha.anonymise import anonymise_file
-from kharchagatha.parsers import parse_file
-from kharchagatha.store.db import open_db
-from kharchagatha.store.repo import Repo
+from monthly_spend_report import cli, ledger
+from monthly_spend_report.anonymise import anonymise_file
+from monthly_spend_report.parsers import parse_file
+from monthly_spend_report.store.db import open_db
+from monthly_spend_report.store.repo import Repo
 
 run = CliRunner()
 STATEMENT = """Account holder,Rahul Fictional,,,
@@ -85,7 +85,7 @@ def test_import_command_reviews_then_saves(
 
 
 def test_browser_never_opens_an_address_it_may_have_saved(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Another local app on the same address once showed up instead of KharchaGatha."""
+    """Another local app on the same address once showed up instead of Monthly Spend Report."""
     opened: list[str] = []
 
     class Now:

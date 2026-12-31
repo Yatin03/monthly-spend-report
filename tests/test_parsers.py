@@ -7,10 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from kharchagatha.core.reconcile import reconcile_bank
-from kharchagatha.core.types import AccountKind
-from kharchagatha.parsers import UnsupportedFile, parse_file
-from kharchagatha.parsers.table import TableError, auto_mapping, header_signature, parse_table
+from monthly_spend_report.core.reconcile import reconcile_bank
+from monthly_spend_report.core.types import AccountKind
+from monthly_spend_report.parsers import UnsupportedFile, parse_file
+from monthly_spend_report.parsers.table import (
+    TableError,
+    auto_mapping,
+    header_signature,
+    parse_table,
+)
 
 FIX = Path(__file__).parent / "fixtures"
 D = Decimal

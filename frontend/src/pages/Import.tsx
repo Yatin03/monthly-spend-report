@@ -154,7 +154,7 @@ export function ImportPage() {
     <div className="space-y-5">
       <section className="panel">
         <p className="text-soft">
-          Add as many PDF, Excel or CSV statements as you like. KharchaGatha finds the bank, the dates
+          Add as many PDF, Excel or CSV statements as you like. Monthly Spend Report finds the bank, the dates
           and the transactions, and shows you each one before anything is saved.
         </p>
         <div
@@ -305,7 +305,7 @@ function Password({
     >
       <Notice title={wrong ? "That password did not open this file" : "This file is locked"}>
         Banks often use part of your name with your birth date, or your customer ID. Their email
-        usually says which. KharchaGatha never saves the password.
+        usually says which. Monthly Spend Report never saves the password.
       </Notice>
       <div className="flex flex-wrap items-end gap-3">
         <label className="w-full sm:w-72">
@@ -417,7 +417,7 @@ function DetailsForm({ start, onSave }: { start: Details; onSave: (d: Details) =
       </div>
       {d.kind === "card" && (
         <p className="mt-2 text-sm text-soft">
-          With both dues, KharchaGatha can check that the statement adds up.
+          With both dues, Monthly Spend Report can check that the statement adds up.
         </p>
       )}
       <button type="submit" className="btn mt-4">
@@ -445,7 +445,7 @@ function Outcome({
   if (result.status === "needs_mapping")
     return (
       <div className="space-y-4">
-        <Notice title="Tell KharchaGatha which columns to use">{sentence(result.message)}</Notice>
+        <Notice title="Tell Monthly Spend Report which columns to use">{sentence(result.message)}</Notice>
         {result.table.length > 0 && <Mapper table={result.table} start={{}} onApply={onMap} />}
       </div>
     );

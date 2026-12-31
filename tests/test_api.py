@@ -8,15 +8,15 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from kharchagatha import demo
-from kharchagatha.export import neutralise
-from kharchagatha.store.db import open_db
-from kharchagatha.store.repo import Repo
-from kharchagatha.web.app import create_app
+from monthly_spend_report import demo
+from monthly_spend_report.export import neutralise
+from monthly_spend_report.store.db import open_db
+from monthly_spend_report.store.repo import Repo
+from monthly_spend_report.web.app import create_app
 
 PORT = 47831
 URL = f"http://127.0.0.1:{PORT}"
-WRITE = {"x-kharchagatha": "1"}
+WRITE = {"x-spend-report": "1"}
 BANK = (Path(__file__).parent / "fixtures" / "demo_bank_a.csv").read_bytes()
 FORM = {"label": "Demo Bank A", "kind": "bank", "corrected": "true"}
 

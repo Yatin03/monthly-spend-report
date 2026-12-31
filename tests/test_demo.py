@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from kharchagatha import demo, service
-from kharchagatha.core.classify import Kind
-from kharchagatha.store.db import open_db
-from kharchagatha.store.repo import Repo
+from monthly_spend_report import demo, service
+from monthly_spend_report.core.classify import Kind
+from monthly_spend_report.store.db import open_db
+from monthly_spend_report.store.repo import Repo
 
 
 @pytest.fixture(scope="module")

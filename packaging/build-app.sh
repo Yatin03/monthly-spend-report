@@ -1,22 +1,24 @@
 #!/bin/sh
-# Builds dist/KharchaGatha.app for this Mac. With --install, also puts it in Applications.
+# Builds the Mac app into dist. With --install, also puts it in Applications.
 set -eu
 cd "$(dirname "$0")/.."
+name="Monthly Spend Report"
 uv run --group app pyinstaller --noconfirm --clean --log-level ERROR \
-  --windowed --name KharchaGatha --icon "$PWD/packaging/KharchaGatha.icns" \
-  --osx-bundle-identifier io.github.kharchagatha.app \
-  --collect-data kharchagatha --hidden-import keyring.backends.macOS \
+  --windowed --name "$name" --icon "$PWD/packaging/icon.icns" \
+  --osx-bundle-identifier io.github.monthlyspendreport.app \
+  --collect-data monthly_spend_report --hidden-import keyring.backends.macOS \
   --specpath build --workpath build --distpath dist \
   --add-data "$PWD/LICENSE:." packaging/app.py 2>&1 | grep -v VIRTUAL_ENV || true
-codesign --verify --deep dist/KharchaGatha.app
-echo "Built dist/KharchaGatha.app"
+codesign --verify --deep "dist/$name.app"
+echo "Built dist/$name.app"
 if [ "${1:-}" = "--install" ]; then
-  if pgrep -xq KharchaGatha; then
-    echo "Quit KharchaGatha first, then run this again." >&2
+  # Matches the path because macOS cuts process names to 16 characters.
+  if pgrep -qf "/Applications/$name.app/Contents/MacOS/"; then
+    echo "Quit $name first, then run this again." >&2
     exit 1
   fi
   # Your data is not inside the app, so replacing it is safe.
-  rm -rf /Applications/KharchaGatha.app
-  ditto dist/KharchaGatha.app /Applications/KharchaGatha.app
-  echo "Installed. Open KharchaGatha from Applications or Spotlight."
+  rm -rf "/Applications/$name.app"
+  ditto "dist/$name.app" "/Applications/$name.app"
+  echo "Installed. Open $name from Applications or Spotlight."
 fi

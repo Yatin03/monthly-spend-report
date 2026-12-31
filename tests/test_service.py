@@ -7,11 +7,11 @@ from pathlib import Path
 import pytest
 from conftest import Import
 
-from kharchagatha import service
-from kharchagatha.core.categorise import PEOPLE
-from kharchagatha.core.types import Period
-from kharchagatha.store.db import WrongKeyError, open_db
-from kharchagatha.store.repo import Repo
+from monthly_spend_report import service
+from monthly_spend_report.core.categorise import PEOPLE
+from monthly_spend_report.core.types import Period
+from monthly_spend_report.store.db import WrongKeyError, open_db
+from monthly_spend_report.store.repo import Repo
 
 D = Decimal
 FIX = Path(__file__).parent / "fixtures"

@@ -6,16 +6,16 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from kharchagatha.core.categorise import PEOPLE, UNCATEGORISED, categorise, merchant_of
-from kharchagatha.core.checks import Charge, possible_duplicates
-from kharchagatha.core.classify import Kind, classify, spending_amount
-from kharchagatha.core.compare import SpendRow, what_changed
-from kharchagatha.core.coverage import coverage_for_month
-from kharchagatha.core.dedupe import rows_to_add
-from kharchagatha.core.fees import fee_type
-from kharchagatha.core.match import find_transfer_pairs
-from kharchagatha.core.reconcile import reconcile_bank, reconcile_card
-from kharchagatha.core.types import AccountKind, Period, Txn
+from monthly_spend_report.core.categorise import PEOPLE, UNCATEGORISED, categorise, merchant_of
+from monthly_spend_report.core.checks import Charge, possible_duplicates
+from monthly_spend_report.core.classify import Kind, classify, spending_amount
+from monthly_spend_report.core.compare import SpendRow, what_changed
+from monthly_spend_report.core.coverage import coverage_for_month
+from monthly_spend_report.core.dedupe import rows_to_add
+from monthly_spend_report.core.fees import fee_type
+from monthly_spend_report.core.match import find_transfer_pairs
+from monthly_spend_report.core.reconcile import reconcile_bank, reconcile_card
+from monthly_spend_report.core.types import AccountKind, Period, Txn
 
 D = Decimal
 BANK, CARD = AccountKind.BANK, AccountKind.CARD

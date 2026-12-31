@@ -1,10 +1,10 @@
-# KharchaGatha
+# Monthly Spend Report
 
-See where your money goes, what changed since last month, and why. KharchaGatha reads your bank and
+See where your money goes, what changed since last month, and why. Monthly Spend Report reads your bank and
 credit card statements on your own Mac and explains the difference between two months, down to
 each transaction.
 
-![The KharchaGatha overview with fictional data](docs/demo.png)
+![The Monthly Spend Report overview with fictional data](docs/demo.png)
 
 ## Try it
 
@@ -14,7 +14,7 @@ You need macOS and [uv](https://docs.astral.sh/uv/). From a copy of this reposit
 packaging/build-app.sh --install
 ```
 
-Then open **KharchaGatha** from Applications. To look around first, choose **Sample > Open Sample
+Then open **Monthly Spend Report** from Applications. To look around first, choose **Sample > Open Sample
 Data** in the menu bar. It has 12 fictional months across two banks and two cards, kept in memory
 only.
 
@@ -22,22 +22,22 @@ If you prefer a terminal and your own browser:
 
 ```sh
 uv tool install .
-kharchagatha --demo
+spendreport --demo
 ```
 
 ## Use it
 
 | Command | What it does |
 | --- | --- |
-| `kharchagatha` | Opens the dashboard |
-| `kharchagatha import <files>` | Reviews and saves statements from the terminal |
-| `kharchagatha anonymise <file>` | Makes a fake copy of a statement that keeps only its layout |
-| `kharchagatha --demo` | Opens the dashboard with fictional data |
+| `spendreport` | Opens the dashboard |
+| `spendreport import <files>` | Reviews and saves statements from the terminal |
+| `spendreport anonymise <file>` | Makes a fake copy of a statement that keeps only its layout |
+| `spendreport --demo` | Opens the dashboard with fictional data |
 
-For the best result, import every account for at least two full months. KharchaGatha compares complete
+For the best result, import every account for at least two full months. Monthly Spend Report compares complete
 months only.
 
-Add as many statement files at once as you like. KharchaGatha reads each one straight away and fills in
+Add as many statement files at once as you like. Monthly Spend Report reads each one straight away and fills in
 the bank, account type and dates. It asks only for what the file does not say, and you can correct
 anything before you save.
 
@@ -60,10 +60,10 @@ The Overview answers four questions:
 | PDF with text, locked or not | Supported when it has a table of transactions. Check the review: layouts differ |
 | Scanned PDF | Not supported |
 
-PDF card statements print the dues, and KharchaGatha reads them. CSV and Excel exports rarely do. Type
+PDF card statements print the dues, and Monthly Spend Report reads them. CSV and Excel exports rarely do. Type
 them under **Change the name, type or dates** to check the statement and see what you owe.
 
-If a PDF is not read correctly, `kharchagatha anonymise <file>` makes a fake copy with the same layout
+If a PDF is not read correctly, `spendreport anonymise <file>` makes a fake copy with the same layout
 that is safe to share once you have checked it.
 
 ## How the money is counted
@@ -90,24 +90,24 @@ that is safe to share once you have checked it.
 - Logs hold counts only.
 - An exported CSV is not encrypted. Look after it.
 
-`kharchagatha anonymise` shows the whole result before saving. Read it before you share it. A PDF is
+`spendreport anonymise` shows the whole result before saving. Read it before you share it. A PDF is
 rebuilt from its words and their positions only. Pictures, barcodes, QR codes, links and document
 details are left out. If the PDF is locked, you are asked for its password, which is not stored.
 
 ## Add a bank
 
-Bank wording for fees lives in `src/kharchagatha/core/fees.py`; add yours if one is missed.
+Bank wording for fees lives in `src/monthly_spend_report/core/fees.py`; add yours if one is missed.
 
 CSV, Excel and most text PDFs need no code. If the columns are not recognised, map them on the Import screen. To
 make a layout work for everyone, add its column names to `_KEYWORDS` in
-`src/kharchagatha/parsers/table.py` and a fictional sample to `tests/test_statements.py`. Bank names are
-in `src/kharchagatha/parsers/identify.py`, and PDF tables are read in `src/kharchagatha/parsers/pdftable.py`.
+`src/monthly_spend_report/parsers/table.py` and a fictional sample to `tests/test_statements.py`. Bank names are
+in `src/monthly_spend_report/parsers/identify.py`, and PDF tables are read in `src/monthly_spend_report/parsers/pdftable.py`.
 
-A parser turns a file's bytes into a `ParsedStatement` (`src/kharchagatha/core/types.py`), with signed
+A parser turns a file's bytes into a `ParsedStatement` (`src/monthly_spend_report/core/types.py`), with signed
 `Decimal` amounts where money out is negative. It does not match, categorise or save anything.
-Call it from `parse_file` in `src/kharchagatha/parsers/__init__.py`.
+Call it from `parse_file` in `src/monthly_spend_report/parsers/__init__.py`.
 
-Never commit a real statement. Run `kharchagatha anonymise` and check the result first.
+Never commit a real statement. Run `spendreport anonymise` and check the result first.
 
 ## Work on it
 
@@ -117,7 +117,7 @@ uv run ruff check src tests && uv run mypy && uv run pytest
 cd frontend && npm ci && npm test && npm run build && npm run e2e
 ```
 
-The built UI in `src/kharchagatha/static` is committed so that installing does not need Node. Run
+The built UI in `src/monthly_spend_report/static` is committed so that installing does not need Node. Run
 `npm run build` after changing the UI.
 
 MIT licence.

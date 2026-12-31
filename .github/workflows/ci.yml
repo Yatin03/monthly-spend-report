@@ -38,7 +38,7 @@ jobs:
       - run: npm run build
         working-directory: frontend
       - name: The committed UI matches its source
-        run: test -z "$(git status --porcelain src/kharchagatha/static)"
+        run: test -z "$(git status --porcelain src/monthly_spend_report/static)"
       - run: npx playwright install chromium
         working-directory: frontend
       - run: npm run e2e
