@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from billdiff import service
 from billdiff.core.categorise import DEFAULT_RULES, PEOPLE, UNCATEGORISED
-from billdiff.core.classify import SPEND_KINDS, Kind, spending_amount
+from billdiff.core.classify import SPEND_KINDS, spending_amount
 from billdiff.core.compare import Waterfall
 from billdiff.core.money import MoneyError, parse_amount
 from billdiff.core.types import AccountKind, Period
@@ -66,7 +66,7 @@ class DeleteBody(BaseModel):
 
 
 def create_app(
-    repo: Repo, *, port: int = 8765, static_dir: Path = STATIC_DIR, demo: bool = False
+    repo: Repo, *, port: int, static_dir: Path = STATIC_DIR, demo: bool = False
 ) -> FastAPI:
     app = FastAPI(title="BillDiff", docs_url=None, redoc_url=None, openapi_url=None)
     pending: dict[str, tuple[float, service.ImportReview]] = {}
@@ -114,7 +114,14 @@ def create_app(
         year, number = _month(month)
         s = service.month_summary(repo, year, number)
         cov = service.coverage(repo, year, number)
+        before = (year, number - 1) if number > 1 else (year - 1, 12)
+        previous = None
+        if cov.complete and service.coverage(repo, *before).complete:
+            p = service.month_summary(repo, *before)
+            name = f"{before[0]}-{before[1]:02d}"
+            previous = {"month": name, "income": str(p.income), "spending": str(p.spending)}
         return {
+            "previous": previous,
             "income": str(s.income),
             "spending": str(s.spending),
             "people": str(s.people),
@@ -267,15 +274,48 @@ def create_app(
             for s in service.recurring(repo)
         ]
 
+    @app.get("/api/charges")
+    async def charges(month: str) -> dict[str, Any]:
+        found = service.charges(repo, *_month(month))
+
+        def lines(items: list[service.ChargeLine]) -> dict[str, Any]:
+            return {
+                "month": str(sum((x.month for x in items), ZERO)),
+                "year": str(sum((x.year for x in items), ZERO)),
+                "ids": [i for x in items for i in x.ids],
+                "items": [
+                    {
+                        "name": x.name,
+                        "month": str(x.month),
+                        "year": str(x.year),
+                        "ids": x.ids,
+                        "account": x.account,
+                        "was": None if x.was is None else str(x.was),
+                        "was_until": x.was_until,
+                    }
+                    for x in items
+                ],
+            }
+
+        return {
+            "first_month": max(found.first_month, *service.months(repo)[:1], ""),
+            "subscriptions": lines(found.subscriptions),
+            "unlabelled": lines(found.unlabelled),
+            "fees": lines(found.fees),
+            "hidden": lines(found.hidden),
+        }
+
     @app.get("/api/fees")
     async def fees() -> dict[str, Any]:
         groups: dict[str, dict[str, Any]] = {}
-        total = Decimal("0.00")
+        total = ZERO
         for r in service.ledger_rows(repo):
-            if r.kind != Kind.FEE:
+            fee = service.fee_of(r)
+            if fee is None:
                 continue
-            name = _fee_name(r.txn.description)
-            group = groups.setdefault(name, {"name": name, "amount": Decimal("0.00"), "ids": []})
+            group = groups.setdefault(
+                fee.name, {"name": fee.name, "hidden": fee.hidden, "amount": ZERO, "ids": []}
+            )
             group["amount"] -= r.txn.amount
             group["ids"].append(r.id)
             total -= r.txn.amount
@@ -480,19 +520,6 @@ def _sample(name: str, data: bytes) -> list[list[str]]:
         return [row for row in read_rows(name, data)[:40] if any(c.strip() for c in row)][:15]
     except (UnsupportedFile, TableError):
         return []
-
-
-def _fee_name(description: str) -> str:
-    text = description.upper()
-    for word, name in (
-        ("GST", "GST on charges"),
-        ("LATE", "Late fees"),
-        ("ANNUAL", "Annual fees"),
-        ("FOREX", "Forex charges"),
-    ):
-        if word in text:
-            return name
-    return "Interest"
 
 
 def _txn(r: service.LedgerRow) -> dict[str, Any]:

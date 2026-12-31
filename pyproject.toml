@@ -22,6 +22,10 @@ dependencies = [
 billdiff = "billdiff.cli:app"
 
 [dependency-groups]
+app = [
+    "pyinstaller>=6.22",
+    "pywebview>=6.2",
+]
 dev = [
     "pytest>=8",
     "hypothesis>=6.100",
@@ -49,7 +53,7 @@ strict = true
 files = ["src/billdiff"]
 
 [[tool.mypy.overrides]]
-module = "sqlcipher3.*"
+module = ["sqlcipher3.*", "webview.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

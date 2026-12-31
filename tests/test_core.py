@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal
 from random import Random
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -11,6 +12,7 @@ from billdiff.core.classify import Kind, classify, spending_amount
 from billdiff.core.compare import SpendRow, what_changed
 from billdiff.core.coverage import coverage_for_month
 from billdiff.core.dedupe import rows_to_add
+from billdiff.core.fees import fee_type
 from billdiff.core.match import find_transfer_pairs
 from billdiff.core.reconcile import reconcile_bank, reconcile_card
 from billdiff.core.types import AccountKind, Period, Txn
@@ -314,3 +316,32 @@ def test_same_day_repeat_is_flagged_and_a_far_one_is_not() -> None:
         return Charge(i, date(2026, 11, day), "UBER", D(amount))
 
     assert possible_duplicates([c(1, 3, "300"), c(2, 3, "300"), c(3, 9, "300")]) == {1, 2}
+
+
+@pytest.mark.parametrize(
+    ("text", "name", "hidden"),
+    [
+        ("FUEL SURCHARGE 1%", "Surcharges", True),
+        ("CONVENIENCE FEE - RAIL", "Convenience and processing fees", True),
+        ("EMI PROCESSING FEE", "Convenience and processing fees", True),
+        ("SMS ALERT CHGS SEP26", "Bank account charges", True),
+        ("NON MAINTENANCE OF AMB CHARGES", "Bank account charges", True),
+        ("NACH RTN CHRG", "Bank account charges", True),
+        ("ECS RETURN CHARGES", "Bank account charges", True),
+        ("CASH ADVANCE FEE", "Cash withdrawal fees", True),
+        ("FOREX MARKUP 3.5% ON USD 12.00", "Foreign currency charges", True),
+        ("GST ON LATE PAYMENT FEE", "GST on charges", True),
+        ("LATE PAYMENT CHARGES", "Late fees", False),
+        ("CARD ANNUAL FEE", "Annual and joining fees", False),
+        ("FINANCE CHARGES", "Interest", False),
+        ("INTEREST CHARGED", "Interest", False),
+        ("LATE-PAYMENT-FEE/9876", "Late fees", False),
+        ("COFFEE HOUSE", None, None),
+        ("GYM MEMBERSHIP FEE", None, None),
+        ("ATM WDL 0023 MG ROAD", None, None),
+        ("STATEMENT FURNITURE", None, None),
+    ],
+)
+def test_fee_types(text: str, name: str | None, hidden: bool | None) -> None:
+    found = fee_type(text)
+    assert (found and found.name, found and found.hidden) == (name, hidden)

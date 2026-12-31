@@ -61,6 +61,10 @@ def _card_a_charges(month: int, rnd: Random) -> list[Line]:
         lines.append(Line(2, "EMI CONVERSION AMAZON 12000", Decimal("-12000.00")))
     if 4 <= month <= 9:
         lines.append(Line(3, f"EMI {month - 3}/6 AMAZON", Decimal("-2040.00")))
+    if month % 2 == 0:
+        lines.append(Line(9, "FUEL SURCHARGE 1%", Decimal("-20.00")))
+    if month == 8:
+        lines.append(Line(26, "FUEL SURCHARGE WAIVER", Decimal("20.00")))
     if month == 5:
         lines.append(Line(18, "ELECTRONICS MART REFUND", Decimal("500.00")))
     if month == 6:  # looks like a double charge, three days apart
@@ -85,7 +89,13 @@ def _card_b_charges(month: int, rnd: Random) -> list[Line]:
         Line(21, "SPOTIFY PREMIUM", Decimal("-119.00")),
         Line(24, "FOREX MARKUP 3.5% ON USD 12.00", Decimal("-35.00")),
     ]
+    if month in (6, 12):
+        lines.append(Line(15, "CONVENIENCE FEE RAIL BOOKING", Decimal("-35.40")))
+    if month == 2:
+        lines.append(Line(10, "ANNUAL FEE", Decimal("-499.00")))
+        lines.append(Line(10, "GST ON ANNUAL FEE", Decimal("-89.82")))
     if month == 10:
+        lines.append(Line(9, "LATE PAYMENT FEE", Decimal("-500.00")))
         lines.append(Line(9, "INTEREST CHARGED", Decimal("-200.00")))
         lines.append(Line(9, "GST ON INTEREST", Decimal("-36.00")))
     return lines

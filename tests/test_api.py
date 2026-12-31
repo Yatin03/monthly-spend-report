@@ -14,7 +14,8 @@ from billdiff.store.db import open_db
 from billdiff.store.repo import Repo
 from billdiff.web.app import create_app
 
-URL = "http://127.0.0.1:8765"
+PORT = 47831
+URL = f"http://127.0.0.1:{PORT}"
 WRITE = {"x-billdiff": "1"}
 BANK = (Path(__file__).parent / "fixtures" / "demo_bank_a.csv").read_bytes()
 FORM = {"label": "Demo Bank A", "kind": "bank", "last4": "1234"}
@@ -22,7 +23,7 @@ FORM = {"label": "Demo Bank A", "kind": "bank", "last4": "1234"}
 
 @pytest.fixture
 def client(repo: Repo, tmp_path: Path) -> TestClient:
-    return TestClient(create_app(repo, static_dir=tmp_path), base_url=URL)
+    return TestClient(create_app(repo, port=PORT, static_dir=tmp_path), base_url=URL)
 
 
 @pytest.fixture(scope="module")
@@ -30,7 +31,7 @@ def full(tmp_path_factory: pytest.TempPathFactory) -> TestClient:
     folder = tmp_path_factory.mktemp("api")
     repo = Repo(open_db(folder / "demo.db", "k"))
     demo.load_demo(repo)
-    return TestClient(create_app(repo, static_dir=folder), base_url=URL)
+    return TestClient(create_app(repo, port=PORT, static_dir=folder), base_url=URL)
 
 
 def upload(client: TestClient, data: bytes, name: str = "a.csv", **form: str) -> Any:
@@ -46,7 +47,7 @@ def upload(client: TestClient, data: bytes, name: str = "a.csv", **form: str) ->
     "headers",
     [
         {"host": "evil.example"},
-        {"host": "attacker.test:8765"},
+        {"host": f"attacker.test:{PORT}"},
         {"origin": "https://evil.example"},
         {"origin": "null"},
         {"sec-fetch-site": "cross-site", "sec-fetch-dest": "empty"},
@@ -78,7 +79,12 @@ def test_money_is_never_a_json_number(full: TestClient) -> None:
             if isinstance(child, dict | list | float):
                 walk(child)
 
-    for path in ("overview?month=2026-11", "changes?month=2026-11", "spending?month=2026-11"):
+    for path in (
+        "charges?month=2026-11",
+        "overview?month=2026-11",
+        "changes?month=2026-11",
+        "spending?month=2026-11",
+    ):
         walk(full.get(f"/api/{path}").json())
     for path in ("transactions", "recurring", "fees", "checks", "accounts"):
         walk(full.get(f"/api/{path}").json())
@@ -91,6 +97,7 @@ def test_every_spending_number_equals_the_transactions_behind_it(full: TestClien
 
     overview = full.get("/api/overview", params={"month": "2026-11"}).json()
     assert total() == Decimal(overview["spending"])
+    assert total(month=overview["previous"]["month"]) == Decimal(overview["previous"]["spending"])
     spending = full.get("/api/spending", params={"month": "2026-11"}).json()
     for group in ("category", "merchant", "account"):
         assert spending[group]
@@ -144,6 +151,20 @@ def test_card_breakdown_adds_up_to_the_total(full: TestClient) -> None:
     assert sum(Decimal(a["amount"]) for a in body["accounts"]) == Decimal(body["total"])
 
 
+def test_charge_totals_equal_the_transactions_behind_them(full: TestClient) -> None:
+    body = full.get("/api/charges?month=2026-12").json()
+    assert body["first_month"] == "2026-01"
+    for group in ("subscriptions", "fees", "hidden"):
+        assert body[group]["items"]
+        for item in [body[group], *body[group]["items"]]:
+            params = {"ids": ",".join(map(str, item["ids"])), "spend": "true"}
+            found = full.get("/api/transactions", params=params).json()
+            assert Decimal(found["total"]) == Decimal(item["year"])
+    fees = full.get("/api/fees").json()  # the demo is one year, so both views agree
+    both = Decimal(body["fees"]["year"]) + Decimal(body["hidden"]["year"])
+    assert Decimal(fees["total"]) == both
+
+
 def test_recurring_says_which_card_pays(full: TestClient) -> None:
     paid = {r["merchant"]: r["account"] for r in full.get("/api/recurring").json()}
     assert paid["NETFLIX SUBSCRIPTION"] == "Demo Card A ••9876"
@@ -153,6 +174,7 @@ def test_recurring_says_which_card_pays(full: TestClient) -> None:
 def test_first_month_has_nothing_to_compare(full: TestClient) -> None:
     body = full.get("/api/changes", params={"month": "2026-01"}).json()
     assert body["available"] is False and len(body["missing"]["2025-12"]) == 4
+    assert full.get("/api/overview?month=2026-01").json()["previous"] is None
 
 
 @pytest.mark.parametrize("raw", ['=HYPERLINK("x")', "+1+1", "-2+3", "@SUM(A1)", "\tcmd"])

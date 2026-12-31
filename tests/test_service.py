@@ -156,3 +156,26 @@ def test_database_is_encrypted_and_needs_its_key(tmp_path: Path) -> None:
     assert b"PLAINTEXTNAME" not in raw and not raw.startswith(b"SQLite format 3")
     with pytest.raises(WrongKeyError):
         open_db(path, "wrong")
+
+
+def test_charges_separate_subscriptions_fees_and_small_print(repo: Repo, review: Import) -> None:
+    text = CARD + (
+        "05/09/2026,NETFLIX SUBSCRIPTION,649.00,Dr\n05/10/2026,NETFLIX SUBSCRIPTION,649.00,Dr\n"
+        "05/11/2026,NETFLIX SUBSCRIPTION,699.00,Dr\n06/11/2026,LATE PAYMENT FEE,500.00,Dr\n"
+        "06/11/2026,GST ON LATE PAYMENT FEE,90.00,Dr\n07/11/2026,FUEL SURCHARGE,30.00,Dr\n"
+        "08/11/2026,FUEL SURCHARGE WAIVER,30.00,Cr\n09/11/2026,SHOP,1000.00,Dr\n"
+        "10/09/2026,ZEPHYR CLUB,300.00,Dr\n10/10/2026,ZEPHYR CLUB,300.00,Dr\n"
+        "10/11/2026,ZEPHYR CLUB,300.00,Dr\n05/11/2025,NETFLIX SUBSCRIPTION,99.00,Dr\n"
+    )
+    service.save_review(repo, review(text, "card"))
+    found = service.charges(repo, 2026, 11)
+    [netflix] = found.subscriptions
+    assert (netflix.month, netflix.year) == (D("699.00"), D("1997.00"))  # not Nov 2025
+    assert (netflix.was, netflix.was_until) == (D("649.00"), "2026-10")
+    assert [(x.name, x.month) for x in found.unlabelled] == [("ZEPHYR CLUB", D("300.00"))]
+    assert [(x.name, x.year) for x in found.fees] == [("Late fees", D("500.00"))]
+    assert [(x.name, x.year) for x in found.hidden] == [
+        ("GST on charges", D("90.00")),
+        ("Surcharges", D("0.00")),  # charged, then waived
+    ]
+    assert service.charges(repo, 2026, 9).subscriptions[0].was == D("99.00")  # from Nov 2025

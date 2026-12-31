@@ -6,19 +6,16 @@ import re
 from decimal import Decimal
 from enum import StrEnum
 
+from billdiff.core.fees import fee_type
 from billdiff.core.types import AccountKind, Txn, normalise_description
 
-_REFUND = re.compile(r"\b(REFUND|REFUNDED|REVERSAL|REVERSED|CASHBACK|REV)\b")
+_REFUND = re.compile(r"\b(REFUND|REFUNDED|REVERSAL|REVERSED|CASHBACK|REV|WAIVER|WAIVED)\b")
 _INCOME = re.compile(r"\b(SALARY|SAL|INTEREST PAID|INT CREDIT|DIVIDEND)\b")
 _PAYMENT_RECEIVED = re.compile(r"\b(PAYMENT|PMT|THANK YOU|AUTOPAY)\b")
 _PAYS_A_CARD = re.compile(
     r"\b(CARD PMT|CARD PAYMENT|CC PAYMENT|CC PMT|CCPMT|CREDIT CARD|CC BILLPAY|CRED CLUB)\b"
 )
 _MOVES_MONEY = re.compile(r"\b(NEFT|IMPS|RTGS|UPI|TRANSFER|TRF|TPT|SELF|BILLPAY|AUTOPAY)\b")
-_FEE = re.compile(
-    r"\b(INTEREST CHARGED|LATE FEE|LATE PAYMENT FEE|ANNUAL FEE|FOREX|FINANCE CHARGES?"
-    r"|GST|IGST|CGST|SGST)\b"
-)
 _EMI_CONVERSION = re.compile(r"\b(EMI CONV|CONVERTED TO EMI|EMI CONVERSION)\b")
 
 
@@ -66,7 +63,7 @@ def classify(txn: Txn, kind: AccountKind) -> Kind:
     if txn.amount < 0:
         if kind == AccountKind.BANK and _PAYS_A_CARD.search(text):
             return Kind.CARD_PAYMENT_UNMATCHED
-        return Kind.FEE if _FEE.search(text) else Kind.SPENDING
+        return Kind.FEE if fee_type(text) else Kind.SPENDING
     if _REFUND.search(text):
         return Kind.REFUND
     if kind == AccountKind.BANK and _INCOME.search(text):

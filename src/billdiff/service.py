@@ -23,6 +23,7 @@ from billdiff.core.classify import SPEND_KINDS, Kind, classify, spending_amount
 from billdiff.core.compare import SpendRow, Waterfall, what_changed
 from billdiff.core.coverage import MonthCoverage, coverage_for_month, covers, month_period
 from billdiff.core.dedupe import rows_to_add
+from billdiff.core.fees import FEE_TYPES, FeeType, fee_type
 from billdiff.core.match import find_transfer_pairs
 from billdiff.core.reconcile import reconcile_bank, reconcile_card
 from billdiff.core.types import AccountKind, ParsedStatement, Period, Reconciliation, Txn
@@ -469,6 +470,96 @@ def unverified(repo: Repo) -> list[dict[str, object]]:
 
 def recurring(repo: Repo) -> list[rules.Standing]:
     return rules.standing_charges(_charges(ledger_rows(repo)))
+
+
+SUBSCRIPTIONS = "Subscriptions"
+
+
+@dataclass(slots=True)
+class ChargeLine:
+    name: str
+    month: Decimal = ZERO  # in the chosen month
+    year: Decimal = ZERO  # in the twelve months that end with it
+    ids: list[int] = field(default_factory=list)
+    account: str = ""  # the card or account that paid last
+    was: Decimal | None = None  # the last different monthly price
+    was_until: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Charges:
+    first_month: str
+    subscriptions: list[ChargeLine]
+    unlabelled: list[ChargeLine]  # charged every month, but the user has not said what they are
+    fees: list[ChargeLine]
+    hidden: list[ChargeLine]
+
+
+def fee_of(row: LedgerRow) -> FeeType | None:
+    """The fee behind a row. A waived or reversed fee counts too, and takes the total down."""
+    return fee_type(row.txn.description) if row.kind in (Kind.FEE, Kind.REFUND) else None
+
+
+def charges(repo: Repo, year: int, month: int) -> Charges:
+    """Subscriptions, fees and small print, as charged. Nothing is estimated or projected."""
+    last = f"{year}-{month:02d}"
+    first = f"{year - 1}-{month + 1:02d}" if month < 12 else f"{year}-01"
+    everything = ledger_rows(repo)
+    rows = [r for r in everything if first <= r.month <= last]
+    subscriptions: dict[str, ChargeLine] = {}
+    prices: dict[str, dict[str, list[Decimal]]] = defaultdict(lambda: defaultdict(list))
+    fees: dict[str, ChargeLine] = {}
+
+    def add(lines: dict[str, ChargeLine], name: str, row: LedgerRow, spend: Decimal) -> None:
+        line = lines.setdefault(name, ChargeLine(name))
+        line.year += spend
+        line.month += spend if row.month == last else ZERO
+        line.ids.append(row.id)
+        line.account = row.account_label
+
+    for r in sorted(rows, key=lambda r: (r.txn.txn_date, r.id)):
+        if found := fee_of(r):
+            add(fees, found.name, r, -r.txn.amount)
+            continue
+        if r.kind not in SPEND_KINDS:
+            continue
+        for category, amount in r.parts:
+            if category == SUBSCRIPTIONS:
+                spend = spending_amount(r.kind, amount)
+                add(subscriptions, r.merchant, r, spend)
+                prices[r.merchant][r.month].append(spend)
+    for name, line in subscriptions.items():
+        now = prices[name].get(last, [])
+        for m in sorted(prices[name], reverse=True):
+            then = prices[name][m]
+            if len(now) != 1 or len(then) != 1:  # several plans in a month are not one price
+                break
+            if then != now:
+                line.was, line.was_until = then[0], m
+                break
+
+    by_id = {r.id: r for r in everything}
+    unlabelled = []
+    for s in recurring(repo):
+        latest = by_id[s.ids[-1]]
+        if latest.month == last and latest.txn.category == UNCATEGORISED:
+            ids = [i for i in s.ids if by_id[i].month >= first]
+            paid = sum((-by_id[i].txn.amount for i in ids), ZERO)
+            unlabelled.append(
+                ChargeLine(s.merchant, s.latest, paid, ids, account=latest.account_label)
+            )
+
+    def ranked(lines: list[ChargeLine]) -> list[ChargeLine]:
+        return sorted(lines, key=lambda x: (-x.year, x.name))
+
+    hidden = {f.name for f in FEE_TYPES if f.hidden}
+    return Charges(
+        first,
+        ranked(list(subscriptions.values())),
+        ranked(unlabelled),
+        ranked([x for x in fees.values() if x.name not in hidden]),
+        ranked([x for x in fees.values() if x.name in hidden]),
+    )
 
 
 # --- editing -------------------------------------------------------------------------

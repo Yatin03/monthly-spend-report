@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from billdiff.core.fees import fee_type
 from billdiff.core.types import normalise_description
 
 UNCATEGORISED = "Uncategorised"
@@ -30,6 +31,20 @@ DEFAULT_RULES: tuple[Rule, ...] = (
     Rule("SPOTIFY", "Subscriptions"),
     Rule("YOUTUBE", "Subscriptions"),
     Rule("HOTSTAR", "Subscriptions"),
+    Rule("JIOHOTSTAR", "Subscriptions"),
+    Rule("SONYLIV", "Subscriptions"),
+    Rule("ZEE5", "Subscriptions"),
+    Rule("AUDIBLE", "Subscriptions"),
+    Rule("GOOGLE ONE", "Subscriptions"),
+    Rule("ICLOUD", "Subscriptions"),
+    Rule("APPLE MUSIC", "Subscriptions"),
+    Rule("MICROSOFT 365", "Subscriptions"),
+    Rule("ADOBE", "Subscriptions"),
+    Rule("DROPBOX", "Subscriptions"),
+    Rule("OPENAI", "Subscriptions"),
+    Rule("CHATGPT", "Subscriptions"),
+    Rule("CLAUDE.AI", "Subscriptions"),
+    Rule("LINKEDIN PREMIUM", "Subscriptions"),
     Rule("APPLE.COM/BILL", "Subscriptions"),
     Rule("BIGBASKET", "Groceries"),
     Rule("BLINKIT", "Groceries"),
@@ -79,6 +94,8 @@ def categorise(description: str, rules: tuple[Rule, ...] = DEFAULT_RULES) -> str
     for rule in rules:
         if _whole_word(rule.pattern, text) or rule.pattern == merchant:
             return rule.category
+    if fee_type(text):
+        return "Fees"
     if looks_like_person(text):
         return PEOPLE
     return UNCATEGORISED

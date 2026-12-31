@@ -6,11 +6,13 @@ import re
 from pathlib import Path
 
 import pytest
+from keyring.errors import KeyringLocked
 from typer.testing import CliRunner
 
-from billdiff import cli
+from billdiff import cli, ledger
 from billdiff.anonymise import anonymise_file
 from billdiff.parsers import parse_file
+from billdiff.store.db import open_db
 from billdiff.store.repo import Repo
 
 run = CliRunner()
@@ -78,3 +80,39 @@ def test_import_command_reviews_then_saves(
     assert out.exit_code == 0 and "Verified" in out.output and repo.ledger() == []
     run.invoke(cli.app, ["import", str(source)], input=answers + "y\n")
     assert len(repo.ledger()) == 2
+
+
+def test_browser_never_opens_an_address_it_may_have_saved(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another local app on the same address once showed up instead of BillDiff."""
+    opened: list[str] = []
+
+    class Now:
+        def __init__(self, _: float, call: object, args: list[str]) -> None:
+            opened.extend(args)
+
+        def start(self) -> None: ...
+
+    monkeypatch.setattr(cli.threading, "Timer", Now)
+    monkeypatch.setattr(cli.uvicorn, "run", lambda *_, **__: None)
+    for _ in range(2):
+        assert run.invoke(cli.app, ["--demo"]).exit_code == 0
+    assert len(set(opened)) == 2 and all("/?" in url for url in opened)
+    assert not any(":8765" in url for url in opened)
+
+
+@pytest.mark.parametrize("problem", ["wrong key", "keychain refused"])
+def test_ledger_problems_are_explained_not_crashed(
+    problem: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ledger, "DATA_DIR", tmp_path)
+    if problem == "wrong key":
+        open_db(tmp_path / "ledger.db", "another key").close()
+        monkeypatch.setattr(ledger, "get_or_create_key", lambda: "this key")
+    else:
+
+        def refuse() -> str:
+            raise KeyringLocked("no")
+
+        monkeypatch.setattr(ledger, "get_or_create_key", refuse)
+    out = run.invoke(cli.app, ["--no-browser"])
+    assert out.exit_code == 1 and "Keychain" in out.output and "Traceback" not in out.output

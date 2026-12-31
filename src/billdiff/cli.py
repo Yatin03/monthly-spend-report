@@ -3,10 +3,7 @@
 from __future__ import annotations
 
 import secrets
-import signal
 import socket
-import sys
-import tempfile
 import threading
 import webbrowser
 from datetime import date
@@ -21,54 +18,43 @@ from billdiff.anonymise import AnonymiseError, anonymise_file, anonymise_pdf, pd
 from billdiff.core.money import MoneyError, format_inr, parse_amount
 from billdiff.core.types import AccountKind, Period
 from billdiff.demo import load_demo
+from billdiff.ledger import LedgerError, open_ledger
 from billdiff.parsers import MAX_BYTES, UnsupportedFile, is_pdf
 from billdiff.parsers.pdf import PasswordNeeded
 from billdiff.parsers.table import TableError
-from billdiff.store.db import WrongKeyError, get_or_create_key, open_db
+from billdiff.store.db import open_db
 from billdiff.store.repo import Repo
 from billdiff.web.app import create_app
 
 app = typer.Typer(add_completion=False, pretty_exceptions_enable=False)
-DATA_DIR = Path.home() / "Library" / "Application Support" / "BillDiff"
+PORT = 47831  # an unusual number: 8765 was already another local app's address
 
 
-def open_ledger() -> Repo:
-    DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path = DATA_DIR / "ledger.db"
+def _ledger() -> Repo:
     try:
-        repo = Repo(open_db(path, get_or_create_key()))
-    except WrongKeyError:
-        typer.echo(
-            f"The key in your Keychain does not open {path}.\n"
-            "Restore the 'billdiff' Keychain item, or move that file away to start again.",
-            err=True,
-        )
+        return open_ledger()
+    except LedgerError as exc:
+        typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
-    path.chmod(0o600)
-    return repo
 
 
 @app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
     demo: Annotated[bool, typer.Option("--demo", help="Open with fictional data.")] = False,
-    port: Annotated[int, typer.Option(help="Local port.")] = 8765,
+    port: Annotated[int, typer.Option(help="Local port.")] = PORT,
     browser: Annotated[bool, typer.Option(help="Open the browser.")] = True,
 ) -> None:
     """See where your money goes, what changed since last month, and why. Runs only on this Mac."""
     if ctx.invoked_subcommand is not None:
         return
     if not demo:
-        serve(open_ledger(), port=port, browser=browser, demo=False)
+        serve(_ledger(), port=port, browser=browser, demo=False)
         return
-    # A plain kill would skip the clean-up below; turn it into a normal exit.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    with tempfile.TemporaryDirectory(prefix="billdiff-demo-") as folder:
-        repo = Repo(open_db(Path(folder) / "demo.db", secrets.token_hex(32)))
-        load_demo(repo)
-        typer.echo("Demo: everything here is fictional and is deleted when you stop.")
-        serve(repo, port=port, browser=browser, demo=True)
-        repo.conn.close()
+    repo = Repo(open_db(":memory:", secrets.token_hex(32)))  # never touches the disk
+    load_demo(repo)
+    typer.echo("Demo: everything here is fictional and is gone when you stop.")
+    serve(repo, port=port, browser=browser, demo=True)
 
 
 def serve(repo: Repo, *, port: int, browser: bool, demo: bool) -> None:
@@ -79,7 +65,8 @@ def serve(repo: Repo, *, port: int, browser: bool, demo: bool) -> None:
     url = f"http://127.0.0.1:{port}"
     typer.echo(f"BillDiff is running at {url}. Press Ctrl+C to stop.")
     if browser:
-        opener = threading.Timer(1.0, webbrowser.open, [url])
+        # A new address each time, so the browser cannot show a page it saved from another app.
+        opener = threading.Timer(1.0, webbrowser.open, [f"{url}/?{secrets.token_hex(4)}"])
         opener.daemon = True
         opener.start()
     uvicorn.run(
@@ -96,7 +83,7 @@ def import_files(
     files: Annotated[list[Path], typer.Argument(exists=True, dir_okay=False)],
 ) -> None:
     """Review statement files one by one, then save the ones you accept."""
-    repo = open_ledger()
+    repo = _ledger()
     for path in files:
         typer.echo(f"\n{path.name}")
         if path.stat().st_size > MAX_BYTES:
