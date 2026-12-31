@@ -17,8 +17,9 @@ BUSINESS_WORDS = set(
     "GYM SCHOOL CLINIC HOSPITAL TECH ONLINE PAY BILL".split()
 )
 
+NO_PAYEE = "UPI, no name given"
 UPI_WORDS = set(
-    "PAYMENT PAY PAID SENT FROM TO VIA USING FOR ON BY PH PHONE PHONEPE GPAY GOOGLE PAYTM BHIM "
+    "MOB PAYMENT PAY PAID SENT FROM TO VIA USING FOR ON BY PH PHONE PHONEPE GPAY GOOGLE PAYTM BHIM "
     "CRED COLLECT INTENT REQUEST NA NO REMARKS REMARK BANK LTD LIMITED HDFC ICICI AXIS SBI KOTAK "
     "YES IDFC FIRST FEDERAL INDUSIND RBL STATE UNION CANARA BARODA PUNJAB "
     "NATIONAL OF INDIA".split()
@@ -154,6 +155,8 @@ def looks_like_person(text: str) -> bool:
     if not _matches("UPI", text):
         return False
     words = _name_words(text)
+    if "MOB" in words or UPI_WORDS.issuperset(words):  # UPI/MOB/ is followed by a remark
+        return False
     return 1 <= len(words) <= 3 and not BUSINESS_WORDS & set(words)
 
 
@@ -170,7 +173,7 @@ def merchant_of(description: str) -> str:
     """Rough merchant name: first two words, without payment rails or reference numbers.
 
     A UPI line also says which app or bank sent it. Without that, "Payment from PhonePe" would
-    be the merchant of half the statement.
+    be the merchant of half the statement. Some banks print no payee at all.
     """
     words = _name_words(description)
     if _matches("UPI", normalise_description(description)):
@@ -178,4 +181,6 @@ def merchant_of(description: str) -> str:
             words = named
         elif handle := re.search(r"([A-Z][A-Z.]{2,})[\w.-]*@", normalise_description(description)):
             words = [handle[1].strip(".")]
+        elif len(words) != 1 or words == ["MOB"]:
+            return NO_PAYEE
     return " ".join(words[:2]) or "UNKNOWN"

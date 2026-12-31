@@ -7,13 +7,14 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from monthly_spend_report.core.categorise import (
+    NO_PAYEE,
     PEOPLE,
     UNCATEGORISED,
     Rule,
     categorise,
     merchant_of,
 )
-from monthly_spend_report.core.checks import Charge, possible_duplicates
+from monthly_spend_report.core.checks import Charge, by_merchant, possible_duplicates
 from monthly_spend_report.core.classify import Kind, classify, spending_amount
 from monthly_spend_report.core.compare import SpendRow, what_changed
 from monthly_spend_report.core.coverage import coverage_for_month
@@ -175,6 +176,15 @@ def test_upi_merchant_is_the_payee_not_the_app_that_paid() -> None:
     assert merchant_of(line.format("LANTERN BOOKS/lantern@ybl")) == "LANTERN BOOKS"
     assert merchant_of(line.format("412233/lantern.books@ybl")) == "LANTERN.BOOKS"
     assert merchant_of("UPI/PAYTM/123") == "PAYTM"
+
+
+def test_upi_without_a_payee_is_not_a_merchant_or_a_person() -> None:
+    for end in ("Paid via CRED", "payment on CRED", "Payment from PhonePe", "UPI"):
+        line = f"UPI/MOB/412345678901/{end}"
+        assert (merchant_of(line), categorise(line)) == (NO_PAYEE, UNCATEGORISED)
+    assert categorise("UPI/MOB/412345678901/dinner") == UNCATEGORISED
+    paid = [Charge(n, date(2026, n, 5), NO_PAYEE, D("99.00")) for n in range(1, 7)]
+    assert by_merchant(paid) == {}
 
 
 def test_merchant_name_drops_reference_numbers() -> None:

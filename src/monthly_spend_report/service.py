@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from monthly_spend_report.core import checks as rules
 from monthly_spend_report.core.categorise import (
+    NO_PAYEE,
     PEOPLE,
     UNCATEGORISED,
     Rule,
@@ -724,6 +725,8 @@ def _row(repo: Repo, txn_id: int) -> LedgerRow:
 def similar_rows(repo: Repo, txn_id: int, category: str) -> list[LedgerRow]:
     """Other rows from the same merchant that would change if this one became `category`."""
     target = _row(repo, txn_id)
+    if target.merchant == NO_PAYEE:  # payments to anyone, so one says nothing about the rest
+        return []
     return [
         r
         for r in ledger_rows(repo)
@@ -739,7 +742,7 @@ def set_category(repo: Repo, txn_id: int, category: str, *, similar: bool) -> in
         for r in [target, *others]:
             repo.set_category(r.id, category)
         repo.set_splits(txn_id, [])
-        if similar:
+        if similar and target.merchant != NO_PAYEE:
             repo.add_rule(target.merchant, category)
     return 1 + len(others)
 

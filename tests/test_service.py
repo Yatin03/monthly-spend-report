@@ -204,3 +204,18 @@ def test_saved_rows_learn_new_merchants_but_keep_the_users_choices(repo: Repo) -
         "UPI/DECATHLON/1": "Shopping",
     }
     assert service.label_again(repo) == 0
+
+
+def test_labelling_a_upi_payment_without_a_payee_changes_only_that_one(repo: Repo) -> None:
+    text = "Date,Narration,Amount\n" + "".join(
+        f"0{n}/11/2026,UPI/MOB/41234567890{n}/Paid via CRED,-{n}00.00\n" for n in (1, 2, 3)
+    )
+    r = service.review_import(
+        repo, filename="a.csv", data=text.encode(), account_kind=AccountKind.BANK
+    )
+    service.save_review(repo, r)
+    first = repo.ledger()[0].id or 0
+    assert service.similar_rows(repo, first, "Rent") == []
+    assert service.set_category(repo, first, "Rent", similar=True) == 1
+    assert sorted(t.category for t in repo.ledger()) == ["Rent", "Uncategorised", "Uncategorised"]
+    assert repo.user_rules() == []

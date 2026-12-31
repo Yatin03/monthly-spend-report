@@ -788,11 +788,12 @@ function Unlabelled({ items }: { items: Item[] }) {
   if (!percent || percent < 10) return null;
   return (
     <p className="mt-3 rounded-lg bg-sunk p-3 text-sm">
-      {percent}% has no category, because the app does not know those names.{" "}
+      {percent}% has no category. The app does not know the name, or the bank did not print who was
+      paid.{" "}
       <a href="#/checks" className="link font-medium">
         Set a category
       </a>{" "}
-      once, and it can apply to similar payments too.
+      once, and it can apply to other payments with the same name.
     </p>
   );
 }
