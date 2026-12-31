@@ -7,7 +7,7 @@ Every answer is shown on the review screen, where the user can correct it.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import TypeVar
@@ -65,6 +65,7 @@ _NUMBER = re.compile(
 _TIMESTAMP = re.compile(r"20\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])")
 _DATE = (
     r"(?:\d{4}-\d{2}-\d{2}|\d{1,2}[-/. ](?:\d{1,2}|[A-Z]{3,9})[-/., ]{1,2}\d{2,4}"
+    r"|\d{1,2}[A-Z]{3,9}\d{4}"
     r"|[A-Z]{3,9} \d{1,2}, ?\d{4})"
 )
 _RANGE = re.compile(
@@ -138,17 +139,26 @@ def find_last4(filename: str, above: Rows) -> str:
 
 def find_period(rows: Rows, span: Period) -> Period | None:
     """The printed statement period. It has to hold every row, and not be a card's validity."""
+    for p in _ranges(rows):
+        if (
+            span.start - MAX_QUIET <= p.start <= span.start
+            and span.end <= p.end <= span.end + MAX_QUIET
+        ):
+            return p
+    return None
+
+
+def billing_period(rows: Rows) -> Period | None:
+    """The first printed range as long as a card's month, for rows that leave out the year."""
+    return next((p for p in _ranges(rows) if 20 <= (p.end - p.start).days <= 45), None)
+
+
+def _ranges(rows: Rows) -> Iterator[Period]:
     for text in _text(rows):
         for first, last in _RANGE.findall(text):
             start, end = _day(first), _day(last)
-            if (
-                start
-                and end
-                and span.start - MAX_QUIET <= start <= span.start
-                and span.end <= end <= span.end + MAX_QUIET
-            ):
-                return Period(start, end)
-    return None
+            if start and end and start <= end:
+                yield Period(start, end)
 
 
 def find_dues(rows: Rows) -> tuple[Decimal | None, Decimal | None, date | None]:

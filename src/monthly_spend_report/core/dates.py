@@ -22,6 +22,7 @@ FORMATS = (
     "%B %d %Y",
 )
 
+_GLUED = re.compile(r"(\d{1,2})([A-Z]{3,9})(\d{4}|\d{2})", re.IGNORECASE)  # 26Mar2026
 _TIME = re.compile(r"[ T]\d{1,2}:\d{2}(:\d{2})?( ?[AP]M)?$", re.IGNORECASE)
 
 
@@ -30,7 +31,9 @@ class DateError(ValueError):
 
 
 def parse_date(text: str) -> date:
-    value = _TIME.sub("", " ".join(text.split()))
+    value = _TIME.sub("", " ".join(re.sub("[,'’]", " ", text).split()))
+    if glued := _GLUED.fullmatch(value):
+        value = " ".join(glued.groups())
     for fmt in FORMATS:
         try:
             return datetime.strptime(value, fmt).date()

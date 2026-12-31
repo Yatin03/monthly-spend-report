@@ -8,9 +8,12 @@ left over is the description. The balance and due checks then show whether a row
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 
 from monthly_spend_report.core.dates import DateError, parse_date
+from monthly_spend_report.core.types import Period
+from monthly_spend_report.parsers.identify import billing_period
 from monthly_spend_report.parsers.pdf import Page, Word, lines
 from monthly_spend_report.parsers.table import TableError, auto_mapping
 
@@ -19,11 +22,15 @@ SPACE = 1.1  # a gap wider than this many characters starts a new column
 MAX_LAYOUTS = 12
 _TIME = re.compile(r"\|?\d{1,2}:\d{2}(?::\d{2})?|[AP]M|HRS|\|", re.IGNORECASE)
 _AMOUNT = re.compile(
-    r"[-+(]?(?:₹|Rs\.?)?[-+]?\d[\d,]*\.\d{1,2}\)?(?:\(?(?:Cr|Dr)\)?)?\.?", re.IGNORECASE
+    r"[-+(]?(?:(?:₹|Rs\.?)?[-+]?\d[\d,]*\.\d{1,2}|(?:₹|Rs\.?)[-+]?\d[\d,]*)\)?"
+    r"(?:\(?(?:Cr|Dr)\)?)?\.?",
+    re.IGNORECASE,
 )
 _WHOLE = re.compile(r"\d{1,3}(?:,\d{2,3})*")
 _MARK = re.compile(r"\(?[CD]r?\)?\.?", re.IGNORECASE)  # Cr or Dr printed after the amount
 _CURRENCY = re.compile(r"₹|Rs\.?|INR|`|-", re.IGNORECASE)
+_NO_YEAR = ("%d %b", "%d %B", "%b %d", "%B %d", "%d-%b", "%d/%m")
+LATE = timedelta(days=45)  # how long before the period a purchase can be and still be billed
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,14 +41,20 @@ class Column:
     role: str = ""
 
 
-def pdf_table(pages: list[Page]) -> tuple[list[list[str]], list[list[str]]]:
+def pdf_table(pages: list[Page], filename: str = "") -> tuple[list[list[str]], list[list[str]]]:
     """(the header and its rows, every other line). Raises TableError when no table is found."""
     printed = [lines(page.words) for page in pages]
+    around = [[w.text for w in line] for page in printed for line in page]
+    if period := billing_period([*around, [filename.replace("_", " ")]]):
+        printed = [[_with_year(line, period) for line in page] for page in printed]
     best: tuple[int, list[list[str]], list[list[str]]] = (0, [], [])
     for header in _headers(printed):
         rows, rest = _read(printed, header)
         if len(rows) > best[0]:
             best = (len(rows), [[c.name for c in header], *rows], rest)
+    if not best[0] and (unnamed := _unnamed(printed)):
+        rows, rest = _read(printed, unnamed)
+        best = (len(rows), [[c.name for c in unnamed], *rows], rest)
     if not best[0]:
         raise TableError("no table of transactions was found in this PDF")
     return best[1], best[2]
@@ -97,6 +110,57 @@ def _headers(printed: list[list[list[Word]]]) -> list[list[Column]]:
     # More recognised columns first; between equals, the plainer header.
     ranked = sorted(found.values(), key=lambda h: (-sum(bool(c.role) for c in h), len(h)))
     return ranked[:MAX_LAYOUTS]
+
+
+def _unnamed(printed: list[list[list[Word]]]) -> list[Column] | None:
+    """Columns worked out from the rows, for a table whose headings are missing or not known.
+
+    Only when rows hold one amount each: with two, nothing says which is the payment.
+    """
+    dates, seconds, texts, amounts = [], [], [], []
+    unclear = 0
+    for line in (line for page in printed for line in page):
+        used = _leading_date(line)[1]
+        rest = line[used:]
+        found = [w for w in rest if _AMOUNT.fullmatch(w.text)]
+        text = [w for w in rest if sum(ch.isalpha() for ch in w.text) > 2 and w not in found]
+        if not used or not found or not text or text[0].x0 > found[-1].x0:
+            continue
+        unclear += len(found) > 1
+        dates += line[:used]
+        seconds += [w for w in rest if w.x1 < text[0].x0 and _is_date(w.text)]
+        texts.append(text[0])
+        amounts.append(found[-1])
+    if len(amounts) < 2 or unclear * 2 > len(amounts):
+        return None
+
+    def column(name: str, words: list[Word], role: str) -> Column:
+        return Column(name, min(w.x0 for w in words), max(w.x1 for w in words), role)
+
+    out = [column("Date", dates, "date")]
+    if seconds:
+        out.append(column("Posted", seconds, ""))
+    amount = column("Amount", amounts, "amount")
+    start = min(w.x0 for w in texts)
+    return [*out, Column("Description", start, max(start, amount.x0 - 1), "description"), amount]
+
+
+def _with_year(line: list[Word], period: Period) -> list[Word]:
+    """A line that starts with a day and month, with the year this statement gives them."""
+    if _leading_date(line)[1]:
+        return line
+    for size in (2, 1):
+        text = " ".join(w.text for w in line[:size])
+        for form in _NO_YEAR:
+            for year in {period.start.year, period.end.year}:
+                try:
+                    day = datetime.strptime(f"{year} {text}", f"%Y {form}").date()
+                except ValueError:
+                    continue
+                if period.start - LATE <= day <= period.end:
+                    whole = replace(line[0], text=day.isoformat(), x1=line[:size][-1].x1)
+                    return [whole, *line[size:]]
+    return line
 
 
 def _read(

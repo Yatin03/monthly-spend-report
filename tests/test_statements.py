@@ -377,3 +377,76 @@ def test_api_never_sends_a_number_and_asks_for_a_password(
         assert secret not in text.replace(json.dumps(opened["token"]), ""), secret
     assert "sesame" not in caplog.text
     assert client.get("/api/transactions?q=3210").json()["rows"] == []
+
+
+def spends(
+    first: str,
+    second: str,
+    head: Line | None = None,
+    amounts: tuple[str, str] = ("840.00", "1,410.00"),
+    dues: str = "Statement Period : 25/12/2025 - 24/01/2026",
+) -> bytes:
+    page: list[tuple[float, Line]] = [(30, [(30, "Credit Card Statement")]), (45, [(30, dues)])]
+    if head:
+        page.append((100, head))
+    page.append((116, [(30, first), (130, "LANTERN CAFE PUNE"), (-560, amounts[0])]))
+    page.append((130, [(30, second), (130, "REFUND PAPER BOAT"), (-560, amounts[1]), (564, "Cr")]))
+    return pdf(page)
+
+
+USUAL: Line = [(30, "Date"), (130, "Transaction Details"), (510, "Amount")]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("28 Dec", "02 Jan"),
+        ("Dec 28", "Jan 02"),
+        ("28/12", "02/01"),
+        ("28-Dec", "02-Jan"),
+        ("28 Dec, 2025", "02 Jan, 2026"),
+        ("28 Dec '25", "02 Jan '26"),
+        ("28Dec2025", "02Jan2026"),
+    ],
+)
+def test_card_dates_without_a_year_or_oddly_printed(first: str, second: str) -> None:
+    txns = parse_file("card.pdf", spends(first, second, USUAL)).txns
+    assert [(t.txn_date, t.amount) for t in txns] == [
+        (date(2025, 12, 28), D("-840.00")),
+        (date(2026, 1, 2), D("1410.00")),
+    ]
+
+
+def test_a_missing_year_can_come_from_the_file_name_but_is_never_guessed() -> None:
+    data = spends("28 Dec", "02 Jan", USUAL, dues="Thank you")
+    txns = parse_file("Card_Statement_25Dec2025-24Jan2026.pdf", data).txns
+    assert [t.txn_date for t in txns] == [date(2025, 12, 28), date(2026, 1, 2)]
+    with pytest.raises(TableError):
+        parse_file("card.pdf", data)
+
+
+def test_whole_rupee_amounts_need_their_sign() -> None:
+    data = spends("28/12/2025", "02/01/2026", USUAL, ("₹840", "₹1,410"))
+    assert [t.amount for t in parse_file("card.pdf", data).txns] == [D("-840"), D("1410")]
+
+
+@pytest.mark.parametrize("head", [None, [(30, "When"), (130, "Spends"), (510, "Value")]])
+def test_rows_are_found_without_known_headings(head: Line | None) -> None:
+    txns = parse_file("card.pdf", spends("28/12/2025", "02/01/2026", head)).txns
+    assert [(t.description, t.amount) for t in txns] == [
+        ("LANTERN CAFE PUNE", D("-840.00")),
+        ("REFUND PAPER BOAT", D("1410.00")),
+    ]
+
+
+def test_two_amounts_on_a_row_without_headings_are_not_guessed() -> None:
+    """One could be the balance, so nothing says which is the payment."""
+    rows = [
+        (
+            100.0 + 14 * n,
+            [(30.0, f"0{n}/01/2026"), (130.0, "TEA"), (-450.0, "5.00"), (-560.0, "9.00")],
+        )
+        for n in range(1, 5)
+    ]
+    with pytest.raises(TableError):
+        parse_file("card.pdf", pdf([(30, [(30, "Credit Card Statement")]), *rows]))

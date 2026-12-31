@@ -77,7 +77,7 @@ def _read(filename: str, data: bytes, password: str) -> tuple[list[list[str]], l
         from monthly_spend_report.parsers.pdf import read_pages
         from monthly_spend_report.parsers.pdftable import pdf_table
 
-        return pdf_table(read_pages(data, password))
+        return pdf_table(read_pages(data, password), filename)
     if name.endswith(".xlsx"):
         return excel_rows(data, MAX_ROWS), []
     if name.endswith((".csv", ".txt")):
